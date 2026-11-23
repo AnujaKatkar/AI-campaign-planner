@@ -72,6 +72,8 @@ export type CalendarItem = {
   sort: number;
   /** Photos in posting order; the first is the cover. Missing on posts saved before photos existed. */
   media?: PostPhoto[];
+  /** Other channels this same post goes out on, besides `channel`. Missing on posts saved before this existed. */
+  also_on?: string[];
 };
 
 export type Idea = { title: string; description: string; channel: string; format: string };
@@ -298,7 +300,7 @@ export async function briefChat(payload: Record<string, unknown>): Promise<{ rep
 }
 
 const ITEM_COLUMNS =
-  'id, phase_id, scheduled_on, channel, format, est_minutes, title, hook, body, cta, visual, why, status, reach, clicks, conversions, sort, media';
+  'id, phase_id, scheduled_on, channel, format, est_minutes, title, hook, body, cta, visual, why, status, reach, clicks, conversions, sort, media, also_on';
 
 export async function getCampaignDetail(id: string): Promise<CampaignDetail> {
   const [campaignRes, phasesRes, itemsRes, assetsRes] = await Promise.all([

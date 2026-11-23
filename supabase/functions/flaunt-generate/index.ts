@@ -110,6 +110,8 @@ const CAMPAIGN_SCHEMA = obj({
   }),
 });
 
+const US_SPELLING = "Always write in American English with American spelling (color, favorite, organize, center, canceled), except for a Spanish rewrite.";
+
 const SYSTEM_PROMPT = `You are Flaunt, a senior creative director and growth marketer with 25 years of experience.
 You turn a short business brief into a complete, realistic, multi-channel campaign for a small business.
 Rules:
@@ -215,7 +217,7 @@ Deno.serve(async (req) => {
       body: JSON.stringify({
         model: OPENAI_MODEL,
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
+          { role: "system", content: `${SYSTEM_PROMPT}\n\n${US_SPELLING}` },
           { role: "user", content: userPrompt(brief) },
         ],
         response_format: { type: "json_schema", json_schema: { name: "campaign", strict: true, schema: CAMPAIGN_SCHEMA } },
@@ -483,7 +485,7 @@ async function runTask(t: Task) {
       messages: [
         {
           role: "system",
-          content: t.task === "plan_chat" ? CHAT_SYSTEM : t.task === "brief_chat" ? BRIEF_CHAT_SYSTEM : "You are Flaunt, a friendly senior marketer for small businesses. Plain English, no jargon, never mean.",
+          content: `${t.task === "plan_chat" ? CHAT_SYSTEM : t.task === "brief_chat" ? BRIEF_CHAT_SYSTEM : "You are Flaunt, a friendly senior marketer for small businesses. Plain English, no jargon, never mean."}\n\n${US_SPELLING}`,
         },
         { role: "user", content: taskPrompt(t) },
       ],

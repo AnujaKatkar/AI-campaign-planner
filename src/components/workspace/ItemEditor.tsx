@@ -15,7 +15,7 @@ import {
   type ItemStatus,
   type RewriteStyle,
 } from '@/lib/campaigns';
-import { CHANNEL_META } from '@/lib/channels';
+import { CHANNEL_META, assetSizeFor, channelsOf } from '@/lib/channels';
 import { flauntCheck } from '@/lib/check';
 import { RESULT_HINTS, goalLabelFor } from '@/lib/goals';
 import { photosOf } from '@/lib/media';
@@ -53,6 +53,16 @@ export default function ItemEditor({ campaign, item, store, onChange, onDelete, 
   }, [item]);
 
   const issues = flauntCheck(draft);
+  const channels = channelsOf(draft);
+
+  /** Turns a channel on or off. The first one picked stays the main channel; there is always at least one. */
+  function toggleChannel(channel: string) {
+    const next = channels.includes(channel) ? channels.filter((c) => c !== channel) : [...channels, channel];
+    if (!next.length) return;
+    const patch = { channel: next[0], also_on: next.slice(1) };
+    setDraft((d) => ({ ...d, ...patch }));
+    onChange(patch);
+  }
   const goalLabel = goalLabelFor(campaign.goal, campaign.goal_label);
 
   function commitText(field: TextField) {
@@ -139,19 +149,37 @@ export default function ItemEditor({ campaign, item, store, onChange, onDelete, 
           <input id="ed-title" className="field font-bold" {...textInput('title')} />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <label className="label" htmlFor="ed-channel">
-              Channel
-            </label>
-            <select id="ed-channel" className="field" value={draft.channel} onChange={(e) => onChange({ channel: e.target.value })}>
-              {Object.entries(CHANNEL_META).map(([value, meta]) => (
-                <option key={value} value={value}>
+        <div>
+          <span className="label" id="channels-label">
+            Channels <span className="font-normal text-muted">(pick one or more)</span>
+          </span>
+          <div className="flex flex-wrap gap-2" role="group" aria-labelledby="channels-label">
+            {Object.entries(CHANNEL_META).map(([value, meta]) => {
+              const on = channels.includes(value);
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={on && channels.length === 1}
+                  title={on && channels.length === 1 ? 'A post needs at least one channel' : `Photos sized ${assetSizeFor(value).width}×${assetSizeFor(value).height}`}
+                  onClick={() => toggleChannel(value)}
+                  className={`rounded-full border-2 px-3 py-1 text-sm font-bold transition-colors disabled:cursor-not-allowed ${
+                    on ? 'border-transparent text-white' : 'border-line bg-surface text-ink hover:bg-blush'
+                  }`}
+                  style={on ? { backgroundColor: meta.color } : undefined}
+                >
                   {meta.label}
-                </option>
-              ))}
-            </select>
+                </button>
+              );
+            })}
           </div>
+          {channels.length > 1 && (
+            <p className="mt-1.5 text-xs text-muted">Same post on {channels.length} channels. The preview below sizes the photos for each one.</p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label" htmlFor="ed-format">
               Post type

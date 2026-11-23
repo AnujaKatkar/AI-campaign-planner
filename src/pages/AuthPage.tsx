@@ -42,22 +42,30 @@ export default function AuthPage({ onAuthed, onBack, initialMode = 'signup' }: A
   const [mode, setMode] = useState<Mode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [resetSent, setResetSent] = useState(false);
 
   const isSignup = mode === 'signup';
+  // New passwords are typed twice so a typo can't lock someone out of a brand-new account.
+  const needsConfirm = mode === 'signup' || mode === 'reset';
   const copy = COPY[mode];
 
   function switchMode(next: Mode) {
     setError(null);
     setResetSent(false);
+    setConfirm('');
     setMode(next);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    if (needsConfirm && password !== confirm) {
+      setError('The two passwords don’t match. Type them again.');
+      return;
+    }
     setBusy(true);
     try {
       if (mode === 'forgot') {
@@ -150,6 +158,28 @@ export default function AuthPage({ onAuthed, onBack, initialMode = 'signup' }: A
                   placeholder="At least 6 characters"
                   className="field"
                 />
+              </div>
+            )}
+            {needsConfirm && (
+              <div>
+                <label htmlFor="auth-confirm" className="mb-2 block text-sm font-semibold">
+                  {mode === 'reset' ? 'Confirm new password' : 'Confirm password'}
+                </label>
+                <input
+                  id="auth-confirm"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                  placeholder="Type it again"
+                  aria-invalid={confirm.length > 0 && confirm !== password}
+                  className="field"
+                />
+                {confirm.length > 0 && confirm !== password && (
+                  <p className="mt-1.5 text-xs font-medium text-rose-deep">Doesn’t match yet.</p>
+                )}
               </div>
             )}
 

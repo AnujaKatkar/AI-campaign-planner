@@ -26,7 +26,7 @@ export default function CoachCard() {
 
   const tips = [
     ['The big card', 'Your campaign’s name, big idea and Heat: the share of posts you’ve ticked as Posted.'],
-    ['The phase strip', 'Four coloured stages from teasing to closing. The thin line marks today.'],
+    ['The phase strip', 'Four colored stages from teasing to closing. The thin line marks today.'],
     ['The tabs', 'Calendar is where you work each week. Results adds up what you log. The rest is ready-made words.'],
   ];
 

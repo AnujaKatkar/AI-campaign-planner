@@ -5,7 +5,7 @@ import MonthGrid from '@/components/workspace/MonthGrid';
 import PostCard from '@/components/workspace/PostCard';
 import CopyButton from '@/components/CopyButton';
 import type { CalendarItem, CampaignDetail, ItemStatus } from '@/lib/campaigns';
-import { channelMeta } from '@/lib/channels';
+import { channelMeta, channelsOf } from '@/lib/channels';
 import { exportGoogleCalendar, exportPlanCsv, planAsText } from '@/lib/exports';
 import { phaseForDate, phaseStyle } from '@/lib/phases';
 import { postTypesUsed, roundToQuarterHour } from '@/lib/postTypes';
@@ -51,7 +51,7 @@ export default function CalendarView({
   const mode = narrow && (chosenMode === 'month' || chosenMode === 'board') ? 'list' : chosenMode;
 
   const { start_date: startIso, duration_weeks: weeks, phases } = campaign;
-  const items = channel === 'all' ? campaign.items : campaign.items.filter((i) => i.channel === channel);
+  const items = channel === 'all' ? campaign.items : campaign.items.filter((i) => channelsOf(i).includes(channel));
   const itemsByWeek = (index: number) => items.filter((item) => weekIndexFor(item.scheduled_on, startIso) === index);
   const weekStart = addDaysIso(startIso, weekIndex * 7);
   const currentPhase = phaseForDate(phases, weekStart);

@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, Clock, Images } from 'lucide-react';
 import ChannelChip from '@/components/ChannelChip';
+import { channelsOf } from '@/lib/channels';
 import { usePhotoUrls } from '@/hooks/usePhotoUrls';
 import { STATUS_LABELS, type CalendarItem } from '@/lib/campaigns';
 import { flauntCheck } from '@/lib/check';
@@ -39,7 +40,9 @@ export default function PostCard({ item, onToggle, onOpen }: PostCardProps) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <span className="font-mono text-xs text-muted">{formatDayLabel(item.scheduled_on)}</span>
-          <ChannelChip channel={item.channel} />
+          {channelsOf(item).map((c) => (
+            <ChannelChip key={c} channel={c} />
+          ))}
           <span className="text-muted">{type.label}</span>
           {item.est_minutes ? (
             <span className="inline-flex items-center gap-1 font-mono text-xs text-muted">

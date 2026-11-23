@@ -105,7 +105,7 @@ export const TONES: { value: string; hint: string; sample: string }[] = [
   { value: 'Bold', hint: 'Short, punchy lines that take a stand.', sample: '“Your mornings deserve better. Fix that.”' },
   { value: 'Playful', hint: 'Light, fun and a little silly. Emojis welcome.', sample: '“Warning: may cause happy dances ☕💃”' },
   { value: 'Premium', hint: 'Calm, confident and polished. Fewer words, more weight.', sample: '“Roasted in small batches. Worth the wait.”' },
-  { value: 'Warm', hint: 'Friendly and personal, like a note from a neighbour.', sample: '“We saved you a cup. Come say hi.”' },
+  { value: 'Warm', hint: 'Friendly and personal, like a note from a neighbor.', sample: '“We saved you a cup. Come say hi.”' },
   { value: 'Witty', hint: 'Clever wordplay and a wink. Never mean.', sample: '“Espresso yourself. We won’t judge.”' },
 ];
 

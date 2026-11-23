@@ -7,14 +7,14 @@ import CampaignWorkspace, { type WorkspaceSource } from '@/pages/CampaignWorkspa
 import HowItWorks from '@/pages/HowItWorks';
 import SiteHeader from '@/components/SiteHeader';
 import SiteFooter from '@/components/SiteFooter';
-import { ToastProvider } from '@/components/Toast';
+import { ToastProvider, useToast } from '@/components/Toast';
 import { useSession } from '@/hooks/useSession';
 import { openedFromPasswordReset, signOut } from '@/lib/supabase';
 
 type Screen = 'landing' | 'auth' | 'brief' | 'library' | 'campaign' | 'how';
 
 function App() {
-  const { session, loading } = useSession();
+  const { session, loading, idleSignedOut } = useSession();
   // A reset-password email link lands here signed in, so go straight to choosing a new password.
   const [resettingPassword, setResettingPassword] = useState(openedFromPasswordReset);
   const [screen, setScreen] = useState<Screen>(openedFromPasswordReset ? 'auth' : 'landing');
@@ -26,6 +26,12 @@ function App() {
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [screen]);
+
+  // Signed out (idle, or from another tab) while on a screen that needs an account: go back to the main page.
+  const needsAccount = screen === 'library' || (screen === 'campaign' && source?.kind === 'remote');
+  useEffect(() => {
+    if (!loading && !session && needsAccount) setScreen('landing');
+  }, [loading, session, needsAccount]);
 
   function go(next: Screen) {
     setPrevious(screen);
@@ -64,6 +70,7 @@ function App() {
 
   return (
     <ToastProvider>
+      <IdleNotice show={idleSignedOut} />
       <div className="flex min-h-screen flex-col bg-cream text-ink">
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-ink focus:px-4 focus:py-2 focus:text-cream">
           Skip to content
@@ -110,7 +117,7 @@ function App() {
               key={source.kind === 'remote' ? source.id : 'sample'}
               source={source}
               celebrateOnOpen={justCreated}
-              onBack={() => go(source.kind === 'sample' ? (session ? 'library' : 'landing') : 'library')}
+              onBack={() => go(source.kind === 'sample' ? 'landing' : 'library')}
               onHowItWorks={() => go('how')}
               onStartOwn={() => go('brief')}
             />
@@ -121,6 +128,14 @@ function App() {
       </div>
     </ToastProvider>
   );
+}
+
+function IdleNotice({ show }: { show: boolean }) {
+  const toast = useToast();
+  useEffect(() => {
+    if (show) toast('You were signed out after 30 minutes away. Sign in again to pick up where you left off.');
+  }, [show, toast]);
+  return null;
 }
 
 export default App;
