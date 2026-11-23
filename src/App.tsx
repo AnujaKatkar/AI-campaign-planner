@@ -5,13 +5,15 @@ import BriefWizard from '@/pages/BriefWizard';
 import CampaignLibrary from '@/pages/CampaignLibrary';
 import CampaignWorkspace, { type WorkspaceSource } from '@/pages/CampaignWorkspace';
 import HowItWorks from '@/pages/HowItWorks';
+import BrandKit from '@/pages/BrandKit';
+import { clearBrandCache, loadBrand } from '@/lib/brand';
 import SiteHeader from '@/components/SiteHeader';
 import SiteFooter from '@/components/SiteFooter';
 import { ToastProvider } from '@/components/Toast';
 import { useSession } from '@/hooks/useSession';
 import { openedFromPasswordReset, signOut } from '@/lib/supabase';
 
-type Screen = 'landing' | 'auth' | 'brief' | 'library' | 'campaign' | 'how';
+type Screen = 'landing' | 'auth' | 'brief' | 'library' | 'campaign' | 'how' | 'brand';
 
 function App() {
   const { session, loading } = useSession();
@@ -26,6 +28,13 @@ function App() {
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [screen]);
+
+  // Load the saved brand once signed in, so the Flaunt check knows the words to avoid.
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (userId) void loadBrand();
+    else clearBrandCache();
+  }, [userId]);
 
   function go(next: Screen) {
     setPrevious(screen);
@@ -72,6 +81,7 @@ function App() {
           signedIn={!!session}
           onHome={() => go('landing')}
           onLibrary={() => requireSignIn('library')}
+          onBrand={() => requireSignIn('brand')}
           onSignIn={() => requireSignIn('library')}
           onSignOut={handleSignOut}
         />
@@ -102,6 +112,7 @@ function App() {
               }}
               onCreated={(id) => openCampaign(id, true)}
               onExit={() => go(session ? 'library' : 'landing')}
+              onEditBrand={() => go('brand')}
             />
           )}
           {screen === 'library' && <CampaignLibrary onStart={() => go('brief')} onSample={openSample} onOpen={(id) => openCampaign(id)} />}
@@ -115,6 +126,7 @@ function App() {
               onStartOwn={() => go('brief')}
             />
           )}
+          {screen === 'brand' && session && <BrandKit onBack={() => go(previous === 'brand' ? 'library' : previous)} onStart={() => go('brief')} />}
           {screen === 'how' && <HowItWorks onBack={() => go(previous === 'how' ? 'landing' : previous)} onSample={openSample} />}
         </main>
         <SiteFooter onBehindTheBuild={() => go('how')} />

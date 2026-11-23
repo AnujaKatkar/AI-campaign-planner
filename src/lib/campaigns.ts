@@ -178,7 +178,7 @@ function isUnauthorized(error: unknown): boolean {
   return response instanceof Response && response.status === 401;
 }
 
-async function invoke<T>(body: Record<string, unknown>): Promise<T> {
+export async function invoke<T>(body: Record<string, unknown>): Promise<T> {
   if (!supabaseConfigured) throw new Error(NOT_CONNECTED);
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) throw new Error('Sign in to use AI. Your plan stays right where it is.');
