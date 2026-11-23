@@ -916,7 +916,7 @@ async function importBrand(supabase: any, userId: string, raw: string) {
     body: JSON.stringify({
       model: OPENAI_MODEL,
       messages: [
-        { role: "system", content: IMPORT_SYSTEM },
+        { role: "system", content: `${IMPORT_SYSTEM}\n\n${US_SPELLING}` },
         {
           role: "user",
           content: `Website: ${page.url.href}
@@ -1007,7 +1007,7 @@ async function suggestPalette(t: PaletteTask) {
     body: JSON.stringify({
       model: OPENAI_MODEL,
       messages: [
-        { role: "system", content: PALETTE_SYSTEM },
+        { role: "system", content: `${PALETTE_SYSTEM}\n\n${US_SPELLING}` },
         {
           role: "user",
           content: `Business: ${name || "(not given)"}
