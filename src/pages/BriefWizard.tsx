@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { AlertCircle, ArrowLeft, ArrowRight, Check, ListChecks, Lock, MessagesSquare } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Globe, ListChecks, Lock, MessagesSquare, Palette } from 'lucide-react';
 import BriefChat, { type BrainstormMessage } from '@/components/brief/BriefChat';
 import StepFields from '@/components/brief/StepFields';
+import WebsiteImport from '@/components/brief/WebsiteImport';
+import { briefFromBrand, hasBrand, useBrand } from '@/lib/brand';
 import { generateCampaign, type BriefInput } from '@/lib/campaigns';
 import { MUST_HAVES, STEP_COPY, STEP_IDS, briefStrength, hasValue, type StepId } from '@/lib/briefSteps';
 
@@ -10,6 +12,7 @@ type BriefWizardProps = {
   onNeedAuth: () => void;
   onCreated: (campaignId: string) => void;
   onExit: () => void;
+  onEditBrand: () => void;
 };
 
 const GENERATING_STEPS = [
@@ -32,7 +35,7 @@ const INITIAL_VALUES: Partial<BriefInput> = {
   story_recipe: 'auto',
 };
 
-type Mode = 'choose' | 'chat' | 'form';
+type Mode = 'choose' | 'website' | 'chat' | 'form';
 type Draft = { values: Partial<BriefInput>; index: number; mode: Mode; chat: BrainstormMessage[] };
 
 function loadDraft(): Draft {
@@ -42,7 +45,7 @@ function loadDraft(): Draft {
       const draft = { values: INITIAL_VALUES, index: 0, chat: [], ...(JSON.parse(saved) as Partial<Draft>) };
       // Only resume a chat or form that has something in it; an untouched draft starts at the choice again.
       const started = draft.chat.length > 0 || draft.index > 0 || MUST_HAVES.some((f) => hasValue(draft.values, f.key));
-      return { ...draft, mode: started ? (draft.mode ?? 'form') : 'choose' };
+      return { ...draft, mode: started && draft.mode !== 'website' ? (draft.mode ?? 'form') : 'choose' };
     }
   } catch {
     // Start fresh.
@@ -92,8 +95,10 @@ function toBrief(values: Partial<BriefInput>): BriefInput {
 
 const STRENGTH_STYLES = ['bg-rose', 'bg-honey', 'bg-sage'];
 
-export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit }: BriefWizardProps) {
+export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, onEditBrand }: BriefWizardProps) {
   const [{ values, index, mode, chat }, setDraft] = useState(loadDraft);
+  const { brand } = useBrand(signedIn);
+  const [fromBrand, setFromBrand] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [lineIndex, setLineIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +123,20 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit }:
       // The draft just won't survive a reload.
     }
   }, [values, index, mode, chat]);
+
+  // A saved brand fills in the answers it knows, without overwriting anything already typed.
+  useEffect(() => {
+    if (!hasBrand(brand)) return;
+    const known = briefFromBrand(brand);
+    setDraft((d) => {
+      const patch = Object.fromEntries(
+        Object.entries(known).filter(([k]) => !hasValue(d.values, k as keyof BriefInput)),
+      ) as Partial<BriefInput>;
+      if (Object.keys(patch).length === 0) return d;
+      setFromBrand(true);
+      return { ...d, values: { ...d.values, ...patch } };
+    });
+  }, [brand]);
 
   useEffect(() => {
     if (!generating) return;
@@ -201,15 +220,44 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit }:
     );
   }
 
+  if (mode === 'website') {
+    return (
+      <WebsiteImport
+        signedIn={signedIn}
+        onNeedAuth={onNeedAuth}
+        onCancel={() => setMode('choose')}
+        onUse={(found) => {
+          const next = { ...values, ...found };
+          setFromBrand(false);
+          setDraft((d) => ({ ...d, values: next, mode: 'form', index: Math.max(0, STEP_IDS.findIndex((s) => !isStepComplete(s, next))) }));
+        }}
+      />
+    );
+  }
+
   if (mode === 'choose') {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-5 md:py-14">
+      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-5 md:py-14">
         <button type="button" onClick={onExit} className="text-sm font-semibold text-muted hover:text-ink">
           Cancel
         </button>
         <h1 className="mt-6 text-4xl font-extrabold md:text-5xl">How do you want to start?</h1>
-        <p className="mt-3 text-lg text-muted">Either way you end up with the same brief, and you can switch any time.</p>
-        <div className="mt-8 grid gap-4 md:grid-cols-2">
+        <p className="mt-3 text-lg text-muted">Whichever you pick, you end up with the same brief, and you can switch any time.</p>
+        <div className="mt-8 grid gap-4 md:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => (signedIn ? setMode('website') : onNeedAuth())}
+            className="card flex flex-col items-start p-6 text-left transition-colors hover:border-teal focus:outline-none focus-visible:ring-2 focus-visible:ring-teal"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose/15">
+              <Globe className="h-6 w-6 text-rose-deep" aria-hidden />
+            </span>
+            <span className="mt-4 font-display text-2xl font-extrabold">Start from my website</span>
+            <span className="mt-2 text-muted">Paste your address. Flaunt reads it and fills in what you sell, who it&apos;s for and how you sound.</span>
+            <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-teal">
+              {signedIn ? 'Read my site' : 'Sign in to read your site'} <ArrowRight className="h-4 w-4" aria-hidden />
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => setMode('chat')}
@@ -311,6 +359,15 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit }:
           <span className="text-sm font-bold">{strength.label}</span>
         </div>
         {strength.tip && <p className="mt-1.5 text-sm text-teal">Tip: {strength.tip}</p>}
+        {fromBrand && (
+          <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl bg-teal/10 px-4 py-2.5 text-sm">
+            <Palette className="h-4 w-4 text-teal" aria-hidden />
+            Some answers are filled in from your brand.
+            <button type="button" onClick={onEditBrand} className="font-bold text-teal hover:underline">
+              Edit brand
+            </button>
+          </p>
+        )}
 
         <h1 className="mt-6 text-3xl font-extrabold md:text-4xl">
           {copy.question}

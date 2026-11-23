@@ -1,4 +1,4 @@
-import { Library, LogIn, LogOut, Moon, Sun } from 'lucide-react';
+import { Library, LogIn, LogOut, Moon, Palette, Sun } from 'lucide-react';
 import Logo from '@/components/Logo';
 import { useTheme } from '@/hooks/useTheme';
 
@@ -6,11 +6,12 @@ type SiteHeaderProps = {
   signedIn: boolean;
   onHome: () => void;
   onLibrary: () => void;
+  onBrand: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
 };
 
-export default function SiteHeader({ signedIn, onHome, onLibrary, onSignIn, onSignOut }: SiteHeaderProps) {
+export default function SiteHeader({ signedIn, onHome, onLibrary, onBrand, onSignIn, onSignOut }: SiteHeaderProps) {
   const { theme, toggle } = useTheme();
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-cream/90 backdrop-blur">
@@ -23,6 +24,9 @@ export default function SiteHeader({ signedIn, onHome, onLibrary, onSignIn, onSi
             <>
               <button type="button" onClick={onLibrary} className="nav-link">
                 <Library className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">My campaigns</span>
+              </button>
+              <button type="button" onClick={onBrand} className="nav-link" aria-label="My brand">
+                <Palette className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">My brand</span>
               </button>
               <button type="button" onClick={onSignOut} className="nav-link" aria-label="Sign out">
                 <LogOut className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">Sign out</span>

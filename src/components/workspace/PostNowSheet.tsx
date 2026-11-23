@@ -49,7 +49,7 @@ export default function PostNowSheet({ item, onClose, onEdit, onPosted, onUndo }
     setBusy(true);
     try {
       const how = await sharePost(item);
-      if (how === 'cancelled') return;
+      if (how === 'canceled') return;
       setSaved(true);
       if (how === 'downloaded') toast(photos.length ? `Downloaded ${photos.length} picture${photos.length > 1 ? 's' : ''}.` : 'Downloaded the caption.');
     } catch (err) {
