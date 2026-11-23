@@ -9,6 +9,7 @@ import CopyTab from '@/components/workspace/CopyTab';
 import IdeasTab, { type IdeaAsset } from '@/components/workspace/IdeasTab';
 import ItemEditor from '@/components/workspace/ItemEditor';
 import PhaseRibbon from '@/components/workspace/PhaseRibbon';
+import PostNowSheet from '@/components/workspace/PostNowSheet';
 import RecapModal from '@/components/workspace/RecapModal';
 import ResultsTab from '@/components/workspace/ResultsTab';
 import ScriptsTab from '@/components/workspace/ScriptsTab';
@@ -34,11 +35,11 @@ import { celebrate } from '@/lib/confetti';
 import { phaseForDate } from '@/lib/phases';
 import { postTypeFor } from '@/lib/postTypes';
 import { heatPercent } from '@/lib/results';
-import { loadSample, resetSample, sampleStore, saveSample } from '@/lib/sample';
+import { loadSample, resetSample, sampleStore, saveSample, type SampleId } from '@/lib/sample';
 import { photosOf } from '@/lib/media';
 import { addDaysIso, currentWeekIndex, todayIso, weekIndexFor } from '@/lib/schedule';
 
-export type WorkspaceSource = { kind: 'remote'; id: string; userId?: string } | { kind: 'sample' };
+export type WorkspaceSource = { kind: 'remote'; id: string; userId?: string } | { kind: 'sample'; id: SampleId };
 
 type CampaignWorkspaceProps = {
   source: WorkspaceSource;
@@ -46,6 +47,7 @@ type CampaignWorkspaceProps = {
   onBack: () => void;
   onHowItWorks: () => void;
   onStartOwn: () => void;
+  onMoreSamples?: () => void;
 };
 
 type Tab = 'calendar' | 'results' | 'ideas' | 'scripts' | 'copy' | 'brief';
@@ -61,19 +63,22 @@ const TABS: { id: Tab; label: string; blurb: string }[] = [
 
 type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' };
 
-export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onHowItWorks, onStartOwn }: CampaignWorkspaceProps) {
+export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onHowItWorks, onStartOwn, onMoreSamples }: CampaignWorkspaceProps) {
   const toast = useToast();
   const isSample = source.kind === 'sample';
-  const [campaign, setCampaign] = useState<CampaignDetail | null>(() => (isSample ? loadSample() : null));
+  const sampleId: SampleId = source.kind === 'sample' ? source.id : 'coffee';
+  const [campaign, setCampaign] = useState<CampaignDetail | null>(() => (isSample ? loadSample(sampleId) : null));
   const [load, setLoad] = useState<LoadState>(isSample ? { status: 'ready' } : { status: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
   const [weekIndex, setWeekIndex] = useState(() => (campaign ? currentWeekIndex(campaign.start_date, campaign.duration_weeks) : 0));
   const [tab, setTab] = useState<Tab>('calendar');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [postingId, setPostingId] = useState<string | null>(null);
   const [showRecap, setShowRecap] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantFocus, setAssistantFocus] = useState<string | null>(null);
-  const chatKey = `flaunt.askChat.${source.kind === 'remote' ? source.id : 'sample'}`;
+  // The coffee sample keeps the original key so earlier chats survive.
+  const chatKey = `flaunt.askChat.${source.kind === 'remote' ? source.id : sampleId === 'coffee' ? 'sample' : `sample-${sampleId}`}`;
   const [chat, setChat] = useState<ChatMessage[]>(() => loadChat(chatKey));
   const campaignRef = useRef(campaign);
   campaignRef.current = campaign;
@@ -105,8 +110,8 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
   }, [userId]);
 
   useEffect(() => {
-    if (isSample && campaign) saveSample(campaign);
-  }, [isSample, campaign]);
+    if (isSample && campaign) saveSample(campaign, sampleId);
+  }, [isSample, campaign, sampleId]);
 
   useEffect(() => {
     try {
@@ -368,6 +373,7 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
   const weekDone = thisWeekItems.filter((item) => item.status === 'done').length;
   const ended = todayIso() > addDaysIso(campaign.start_date, campaign.duration_weeks * 7 - 1);
   const editing = campaign.items.find((i) => i.id === editingId);
+  const posting = campaign.items.find((i) => i.id === postingId);
   const activeTab = TABS.find((t) => t.id === tab)!;
 
   function toggleItem(item: CalendarItem) {
@@ -385,7 +391,7 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
               type="button"
               className="btn-soft"
               onClick={() => {
-                const fresh = resetSample();
+                const fresh = resetSample(sampleId);
                 setChat([]);
                 setCampaign(fresh);
                 setWeekIndex(currentWeekIndex(fresh.start_date, fresh.duration_weeks));
@@ -394,6 +400,11 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Reset
             </button>
+            {onMoreSamples && (
+              <button type="button" className="btn-soft" onClick={onMoreSamples}>
+                Other examples
+              </button>
+            )}
             <button type="button" className="btn-press btn-sm" onClick={onStartOwn}>
               Flaunt your own
             </button>
@@ -485,6 +496,7 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
             onMove={(item, iso) => updateItem(item.id, { scheduled_on: iso })}
             onStatus={(item, status: ItemStatus) => updateItem(item.id, { status })}
             onAdd={addItem}
+            onPostNow={(item) => setPostingId(item.id)}
             onHowItWorks={onHowItWorks}
           />
         )}
@@ -525,6 +537,20 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
           }}
         />
       )}
+      {posting && (
+        <PostNowSheet
+          item={posting}
+          onClose={() => setPostingId(null)}
+          onEdit={() => {
+            setPostingId(null);
+            setEditingId(posting.id);
+          }}
+          onPosted={async () => {
+            if (await updateItem(posting.id, { status: 'done' })) setPostingId(null);
+          }}
+          onUndo={() => void updateItem(posting.id, { status: 'draft' })}
+        />
+      )}
       {assistantOpen && (
         <AssistantPanel
           campaign={campaign}
@@ -540,7 +566,7 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
           onClose={() => setAssistantOpen(false)}
         />
       )}
-      {!assistantOpen && !editing && !showRecap && (
+      {!assistantOpen && !editing && !posting && !showRecap && (
         <button
           type="button"
           onClick={() => {
