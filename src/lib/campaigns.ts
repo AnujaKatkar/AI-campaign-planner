@@ -1,5 +1,5 @@
 import { signOut, supabase, supabaseConfigured } from '@/lib/supabase';
-import { todayIso } from '@/lib/schedule';
+import { dueWindow, todayIso } from '@/lib/schedule';
 import { MEDIA_BUCKET, isInlinePhoto } from '@/lib/media';
 
 export type Goal = 'awareness' | 'leads' | 'sales' | 'launch' | 'event' | 'retention';
@@ -394,6 +394,41 @@ export async function listCampaigns(): Promise<CampaignSummary[]> {
     .order('updated_at', { ascending: false });
   if (error || !Array.isArray(data)) throw new Error(GENERIC_ERROR);
   return data as CampaignSummary[];
+}
+
+/** A still-unposted post that is due, with the campaign it belongs to. */
+export type DuePost = {
+  id: string;
+  campaign_id: string;
+  campaign_name: string;
+  title: string;
+  channel: string;
+  scheduled_on: string;
+  sort: number;
+};
+
+/** Every post due today, or from the last two weeks and still waiting, across all of the owner's campaigns. Today's come first. */
+export async function listDuePosts(): Promise<DuePost[]> {
+  const { today, oldest } = dueWindow();
+  const { data, error } = await supabase
+    .from('calendar_items')
+    .select('id, campaign_id, title, channel, scheduled_on, sort, campaigns(name)')
+    .in('status', ['draft', 'ready'])
+    .gte('scheduled_on', oldest)
+    .lte('scheduled_on', today)
+    .order('scheduled_on', { ascending: false })
+    .order('sort', { ascending: true });
+  if (error || !Array.isArray(data)) throw new Error(GENERIC_ERROR);
+  const rows = (data as unknown as Array<Omit<DuePost, 'campaign_name'> & { campaigns: { name: string } | { name: string }[] | null }>).map((r) => ({
+    id: r.id,
+    campaign_id: r.campaign_id,
+    campaign_name: (Array.isArray(r.campaigns) ? r.campaigns[0]?.name : r.campaigns?.name) ?? 'Campaign',
+    title: r.title,
+    channel: r.channel,
+    scheduled_on: r.scheduled_on,
+    sort: r.sort,
+  }));
+  return rows.sort((a, b) => Number(b.scheduled_on === today) - Number(a.scheduled_on === today) || a.scheduled_on.localeCompare(b.scheduled_on) || a.sort - b.sort);
 }
 
 const FREEZE_KEY = 'flaunt.streakFreezeWeek';

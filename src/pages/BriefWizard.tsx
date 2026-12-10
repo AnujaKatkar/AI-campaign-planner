@@ -6,6 +6,7 @@ import WebsiteImport from '@/components/brief/WebsiteImport';
 import { brandName, briefFromBrand, useBrands, type Brand } from '@/lib/brand';
 import { generateCampaign, type BriefInput } from '@/lib/campaigns';
 import { MUST_HAVES, STEP_COPY, STEP_IDS, briefStrength, hasValue, type StepId } from '@/lib/briefSteps';
+import { useUnsavedWarning } from '@/hooks/useUnsavedWarning';
 
 type BriefWizardProps = {
   signedIn: boolean;
@@ -115,6 +116,8 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
   const setMode = (next: Mode, nextIndex?: number) => setDraft((d) => ({ ...d, mode: next, index: nextIndex ?? d.index }));
   const setChat = (fn: (m: BrainstormMessage[]) => BrainstormMessage[]) => setDraft((d) => ({ ...d, chat: fn(d.chat) }));
   const firstIncomplete = STEP_IDS.findIndex((s) => !isStepComplete(s, values));
+  // The draft only lives in this tab, so closing it would lose the answers; and closing mid-generation would lose the campaign.
+  useUnsavedWarning(generating || chat.length > 0 || MUST_HAVES.some((f) => hasValue(values, f.key)));
 
   const step = STEP_IDS[index];
   const copy = STEP_COPY[step];

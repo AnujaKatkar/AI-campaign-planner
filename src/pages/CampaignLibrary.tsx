@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, Loader2, PlayCircle, Plus } from 'lucide-react';
-import { GENERIC_ERROR, listCampaigns, type CampaignSummary } from '@/lib/campaigns';
+import { AlertCircle, Loader2, PlayCircle, Plus, Send } from 'lucide-react';
+import ChannelChip from '@/components/ChannelChip';
+import { GENERIC_ERROR, listCampaigns, listDuePosts, type CampaignSummary, type DuePost } from '@/lib/campaigns';
+import { formatDayLabel, todayIso } from '@/lib/schedule';
 import { GOALS } from '@/lib/briefSteps';
 
 type CampaignLibraryProps = {
   onStart: () => void;
   onSample: () => void;
-  onOpen: (campaignId: string) => void;
+  onOpen: (campaignId: string, postId?: string) => void;
 };
 
 type LoadState =
@@ -25,6 +27,8 @@ function goalLabel(goal: CampaignSummary['goal']): string {
 export default function CampaignLibrary({ onStart, onSample, onOpen }: CampaignLibraryProps) {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
+  // Due posts are a bonus: if they can't load, the library still works.
+  const [due, setDue] = useState<DuePost[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -39,6 +43,19 @@ export default function CampaignLibrary({ onStart, onSample, onOpen }: CampaignL
       active = false;
     };
   }, [reloadKey]);
+
+  useEffect(() => {
+    let active = true;
+    listDuePosts()
+      .then((posts) => active && setDue(posts))
+      .catch(() => active && setDue([]));
+    return () => {
+      active = false;
+    };
+  }, [reloadKey]);
+
+  const dueByCampaign = new Map<string, number>();
+  for (const p of due) dueByCampaign.set(p.campaign_id, (dueByCampaign.get(p.campaign_id) ?? 0) + 1);
 
   return (
     <div className="mx-auto max-w-6xl px-5 py-12">
@@ -86,6 +103,8 @@ export default function CampaignLibrary({ onStart, onSample, onOpen }: CampaignL
         </div>
       )}
 
+      {state.status === 'ready' && due.length > 0 && <DueSection posts={due} onOpen={onOpen} />}
+
       {state.status === 'ready' && state.campaigns.length > 0 && (
         <ul className="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           {state.campaigns.map((campaign) => {
@@ -103,6 +122,9 @@ export default function CampaignLibrary({ onStart, onSample, onOpen }: CampaignL
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`pill ${pill.className}`}>{pill.label}</span>
                       <span className="pill bg-blush text-ink">{goalLabel(campaign.goal)}</span>
+                      {dueByCampaign.has(campaign.id) && (
+                        <span className="pill bg-honey/30 text-ink">{dueByCampaign.get(campaign.id)} due</span>
+                      )}
                     </div>
                     <h2 className="mt-2 text-xl font-extrabold leading-snug">{campaign.name}</h2>
                     <p className="mt-1 font-mono text-xs text-muted">
@@ -119,6 +141,46 @@ export default function CampaignLibrary({ onStart, onSample, onOpen }: CampaignL
         </ul>
       )}
     </div>
+  );
+}
+
+const DUE_SHOWN = 6;
+
+/** Posts due today (and still waiting from the last two weeks) across every campaign and brand. */
+function DueSection({ posts, onOpen }: { posts: DuePost[]; onOpen: (campaignId: string, postId?: string) => void }) {
+  const today = todayIso();
+  const todayCount = posts.filter((p) => p.scheduled_on === today).length;
+  const waiting = posts.length - todayCount;
+  const heading =
+    todayCount > 0
+      ? `Today: ${todayCount} ${todayCount === 1 ? 'post' : 'posts'} to put out`
+      : `${waiting} ${waiting === 1 ? 'post is' : 'posts are'} still waiting for you`;
+  return (
+    <section aria-label="Posts due" className="card mt-10 border-2 border-honey/60 p-5">
+      <p className="eyebrow">Due</p>
+      <h2 className="mt-1 text-xl font-extrabold">{heading}</h2>
+      {todayCount > 0 && waiting > 0 && <p className="mt-0.5 text-sm text-muted">Plus {waiting} from earlier. No stress, just pick one.</p>}
+      <ul className="mt-3 divide-y divide-line">
+        {posts.slice(0, DUE_SHOWN).map((post) => (
+          <li key={post.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+            <ChannelChip channel={post.channel} />
+            <div className="min-w-0 flex-1">
+              <button type="button" onClick={() => onOpen(post.campaign_id, post.id)} className="block max-w-full truncate text-left font-bold underline-offset-4 hover:underline">
+                {post.title}
+              </button>
+              <p className="truncate text-xs text-muted">
+                {post.campaign_name}
+                {post.scheduled_on !== today && ` · was ${formatDayLabel(post.scheduled_on)}`}
+              </p>
+            </div>
+            <button type="button" onClick={() => onOpen(post.campaign_id, post.id)} className="btn-soft !border-teal/40" aria-label={`Post now: ${post.title}`}>
+              <Send className="h-4 w-4 text-teal" aria-hidden /> Post now
+            </button>
+          </li>
+        ))}
+      </ul>
+      {posts.length > DUE_SHOWN && <p className="mt-1 text-sm text-muted">And {posts.length - DUE_SHOWN} more inside your campaigns.</p>}
+    </section>
   );
 }
 
