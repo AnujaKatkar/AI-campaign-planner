@@ -124,6 +124,8 @@ export type Campaign = {
   goal_label: string | null;
   goal_target: number | null;
   status: string;
+  /** The saved brand this campaign follows. Missing or null means none (always so for samples). */
+  brand_id?: string | null;
 };
 
 export type CampaignDetail = Campaign & {
@@ -200,13 +202,13 @@ export async function invoke<T>(body: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
-export async function generateCampaign(brief: BriefInput): Promise<string> {
-  const data = await invoke<{ campaign_id?: unknown }>(brief);
+export async function generateCampaign(brief: BriefInput, brandId: string | null): Promise<string> {
+  const data = await invoke<{ campaign_id?: unknown }>({ ...brief, brand_id: brandId });
   if (typeof data?.campaign_id !== 'string') throw new Error(GENERIC_ERROR);
   return data.campaign_id;
 }
 
-type CampaignContext = Pick<Campaign, 'business_name' | 'target_audience' | 'goal' | 'tone' | 'offer'>;
+type CampaignContext = Pick<Campaign, 'business_name' | 'target_audience' | 'goal' | 'tone' | 'offer' | 'brand_id'>;
 
 function contextOf(c: CampaignContext) {
   return {
@@ -225,6 +227,7 @@ export async function rewriteItem(
 ): Promise<Pick<CalendarItem, 'title' | 'hook' | 'body' | 'cta'>> {
   const data = await invoke<{ item?: { title: string; hook: string; body: string; cta: string } }>({
     task: 'rewrite_item',
+    brand_id: campaign.brand_id ?? null,
     style,
     campaign: contextOf(campaign),
     item: { channel: item.channel, format: item.format, title: item.title, hook: item.hook, body: item.body, cta: item.cta },
@@ -240,6 +243,7 @@ export async function rewriteItem(
 export async function generatePostImages(campaign: CampaignDetail, item: CalendarItem, instruction: string): Promise<string[]> {
   const data = await invoke<{ paths?: unknown }>({
     task: 'generate_image',
+    brand_id: campaign.brand_id ?? null,
     campaign_id: campaign.id,
     campaign: { ...contextOf(campaign), business_brief: campaign.business_brief },
     item: { channel: item.channel, format: item.format, title: item.title, hook: item.hook, visual: item.visual },
@@ -251,7 +255,7 @@ export async function generatePostImages(campaign: CampaignDetail, item: Calenda
 }
 
 export async function moreCopy(campaign: CampaignContext, group: CopyGroup, examples: string[]): Promise<string[]> {
-  const data = await invoke<{ lines?: string[] }>({ task: 'more_copy', group, examples, campaign: contextOf(campaign) });
+  const data = await invoke<{ lines?: string[] }>({ task: 'more_copy', brand_id: campaign.brand_id ?? null, group, examples, campaign: contextOf(campaign) });
   if (!Array.isArray(data?.lines)) throw new Error(GENERIC_ERROR);
   return data.lines;
 }
@@ -306,9 +310,7 @@ export async function getCampaignDetail(id: string): Promise<CampaignDetail> {
   const [campaignRes, phasesRes, itemsRes, assetsRes] = await Promise.all([
     supabase
       .from('campaigns')
-      .select(
-        'id, name, big_idea, tagline, business_name, business_brief, target_audience, goal, offer, start_date, duration_weeks, channels, tone, workload, story_recipe, goal_label, goal_target, status',
-      )
+      .select('*')
       .eq('id', id)
       .maybeSingle(),
     supabase.from('campaign_phases').select('id, name, objective, starts_on, ends_on').eq('campaign_id', id).order('sort'),

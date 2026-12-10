@@ -74,6 +74,7 @@ export async function askFlaunt(
   const scripts = campaign.assets.flatMap((a) => (a.kind === 'ad_script' ? [{ id: a.id, script: a.content }] : []));
   const scriptRefs = new Map(scripts.map((s, i) => [`s${i + 1}`, s]));
   const data = await planChat({
+    brand_id: campaign.brand_id ?? null,
     plan: {
       campaign: {
         name: campaign.name,

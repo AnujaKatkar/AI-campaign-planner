@@ -4,6 +4,7 @@ import ChannelChip from '@/components/ChannelChip';
 import Drawer from '@/components/Drawer';
 import { useToast } from '@/components/Toast';
 import type { CalendarItem } from '@/lib/campaigns';
+import { useAvoidWords } from '@/lib/brand';
 import { flauntCheck } from '@/lib/check';
 import { captionOf, photosOf, sharePost } from '@/lib/media';
 import { guideFor } from '@/lib/postLinks';
@@ -24,11 +25,12 @@ type StepDef = { key: string; title: string; done: boolean; body: ReactNode };
 /** The hand-off for one post: copy the words, save the pictures, open the app, then say it's posted. */
 export default function PostNowSheet({ item, onClose, onEdit, onPosted, onUndo }: PostNowSheetProps) {
   const toast = useToast();
+  const avoid = useAvoidWords();
   const guide = guideFor(item.channel);
   const caption = captionOf(item);
   const photos = photosOf(item);
   const posted = item.status === 'done';
-  const issues = posted ? [] : flauntCheck(item);
+  const issues = posted ? [] : flauntCheck(item, avoid);
   const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 
   const [copied, setCopied] = useState<Record<string, boolean>>({});

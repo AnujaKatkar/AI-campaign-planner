@@ -3,6 +3,7 @@ import ChannelChip from '@/components/ChannelChip';
 import { channelsOf } from '@/lib/channels';
 import { usePhotoUrls } from '@/hooks/usePhotoUrls';
 import { STATUS_LABELS, type CalendarItem } from '@/lib/campaigns';
+import { useAvoidWords } from '@/lib/brand';
 import { flauntCheck } from '@/lib/check';
 import { photosOf } from '@/lib/media';
 import { postTypeFor } from '@/lib/postTypes';
@@ -16,8 +17,9 @@ type PostCardProps = {
 };
 
 export default function PostCard({ item, onToggle, onOpen, onPostNow }: PostCardProps) {
+  const avoid = useAvoidWords();
   const done = item.status === 'done';
-  const issues = done ? [] : flauntCheck(item);
+  const issues = done ? [] : flauntCheck(item, avoid);
   const type = postTypeFor(item.format);
   const photos = photosOf(item);
   const cover = photos[0]?.path;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import ChannelChip from '@/components/ChannelChip';
 import { STATUS_LABELS, type CalendarItem, type ItemStatus } from '@/lib/campaigns';
+import { useAvoidWords } from '@/lib/brand';
 import { flauntCheck } from '@/lib/check';
 import { formatShortDate } from '@/lib/schedule';
 
@@ -18,6 +19,7 @@ type BoardViewProps = {
 };
 
 export default function BoardView({ items, onOpen, onStatus }: BoardViewProps) {
+  const avoid = useAvoidWords();
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<ItemStatus | null>(null);
 
@@ -51,7 +53,7 @@ export default function BoardView({ items, onOpen, onStatus }: BoardViewProps) {
             </h3>
             <ul className="mt-3 max-h-[34rem] space-y-2 overflow-y-auto pr-1">
               {column.map((item) => {
-                const issues = status === 'done' ? 0 : flauntCheck(item).length;
+                const issues = status === 'done' ? 0 : flauntCheck(item, avoid).length;
                 return (
                   <li key={item.id}>
                     <button
