@@ -158,9 +158,77 @@ function json(body: unknown, status = 200) {
   });
 }
 
+// ---------- Usage metering ----------------------------------------------
+// Every OpenAI call goes through openaiFetch, which adds up the tokens and pictures OpenAI reports,
+// so each row in `generations` can be priced on the usage dashboard.
+type Meter = {
+  calls: number;
+  tracked: boolean;
+  prompt_tokens: number;
+  completion_tokens: number;
+  images: number;
+  image_size: string | null;
+  image_quality: string | null;
+  error_code: number | null;
+  logged: boolean;
+};
+
+const newMeter = (): Meter => ({
+  calls: 0, tracked: false, prompt_tokens: 0, completion_tokens: 0,
+  images: 0, image_size: null, image_quality: null, error_code: null, logged: false,
+});
+
+async function openaiFetch(meter: Meter, url: string, init: RequestInit): Promise<Response> {
+  meter.calls++;
+  const isImage = url.includes("/images/");
+  if (isImage) {
+    try {
+      const sent = JSON.parse(String(init.body));
+      meter.image_size = typeof sent.size === "string" ? sent.size : null;
+      meter.image_quality = typeof sent.quality === "string" ? sent.quality : null;
+    } catch { /* body isn't JSON; nothing to note */ }
+  }
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    meter.error_code = res.status;
+    return res;
+  }
+  try {
+    const out = await res.clone().json();
+    const u = out?.usage;
+    if (u) {
+      // Chat completions say prompt/completion tokens; the image API says input/output tokens.
+      meter.prompt_tokens += Number(u.prompt_tokens ?? u.input_tokens ?? 0);
+      meter.completion_tokens += Number(u.completion_tokens ?? u.output_tokens ?? 0);
+      meter.tracked = true;
+    }
+    if (isImage && Array.isArray(out?.data)) meter.images += out.data.length;
+  } catch { /* the caller reads the body and reports any problem */ }
+  return res;
+}
+
+type LogContext = { supabase: any; userId: string; t0: number };
+
+/** Writes one row per request to `generations`. Failed requests are only logged if they reached OpenAI. */
+async function logGeneration(ctx: LogContext, meter: Meter, kind: string, model: string, status: "ok" | "error", campaignId: string | null = null) {
+  if (meter.logged || (status === "error" && meter.calls === 0)) return;
+  meter.logged = true;
+  const { error } = await ctx.supabase.from("generations").insert({
+    user_id: ctx.userId, campaign_id: campaignId, kind, model, status,
+    error_code: status === "error" ? meter.error_code : null,
+    prompt_tokens: meter.tracked ? meter.prompt_tokens : null,
+    completion_tokens: meter.tracked ? meter.completion_tokens : null,
+    images: meter.images || null, image_size: meter.image_size, image_quality: meter.image_quality,
+    latency_ms: Date.now() - ctx.t0,
+  });
+  if (error) console.error("Failed to log generation", error);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   const t0 = Date.now();
+  const meter = newMeter();
+  let ctx: LogContext | null = null;
 
   try {
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -169,71 +237,76 @@ Deno.serve(async (req) => {
     // Sign-in is checked here, not by the platform gateway, which rejects this project's session tokens.
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return json({ error: "Sign in to generate a campaign." }, 401);
+    ctx = { supabase, userId: user.id, t0 };
+    const log = (kind: string, model: string, status: "ok" | "error", campaignId: string | null = null) =>
+      logGeneration(ctx!, meter, kind, model, status, campaignId);
 
+    // Rolling 24-hour limits per user. Calls that failed on OpenAI's side don't count against them.
     const since = new Date(Date.now() - 86_400_000).toISOString();
-    const { count } = await supabase.from("generations").select("id", { count: "exact", head: true })
-      .eq("user_id", user.id).eq("kind", "full_campaign").gte("created_at", since);
-    if ((count ?? 0) >= 20) return json({ error: "Daily generation limit reached. Try again tomorrow." }, 429);
-
     const body = await req.json();
     if (typeof body?.task === "string") {
       const { count: taskCount } = await supabase.from("generations").select("id", { count: "exact", head: true })
-        .eq("user_id", user.id).neq("kind", "full_campaign").gte("created_at", since);
+        .eq("user_id", user.id).neq("kind", "full_campaign").eq("status", "ok").gte("created_at", since);
       if ((taskCount ?? 0) >= 200) return json({ error: "That's a lot of rewrites for one day. Try again tomorrow." }, 429);
       if (body.task === "generate_image") {
         // Pictures cost far more than text, so they get their own, tighter daily limit.
         const { count: imageCount } = await supabase.from("generations").select("id", { count: "exact", head: true })
-          .eq("user_id", user.id).eq("kind", "generate_image").gte("created_at", since);
+          .eq("user_id", user.id).eq("kind", "generate_image").eq("status", "ok").gte("created_at", since);
         if ((imageCount ?? 0) >= 15) return json({ error: "That's plenty of pictures for one day. Try again tomorrow." }, 429);
         let paths: string[];
         try {
-          paths = await generateImages(supabase, user.id, body as ImageTask, await loadBrand(supabase, user.id, body.brand_id));
+          paths = await generateImages(meter, supabase, user.id, body as ImageTask, await loadBrand(supabase, user.id, body.brand_id));
         } catch (e) {
           console.error(e);
+          await log("generate_image", IMAGE_MODEL, "error");
           const message = e instanceof Error && e.message.startsWith("bad request:") ? e.message.slice(12).trim() : "The picture maker is busy. Try again in a moment; nothing was changed.";
           return json({ error: message }, e instanceof Error && e.message.startsWith("bad request:") ? 400 : 502);
         }
-        await supabase.from("generations").insert({ user_id: user.id, campaign_id: null, kind: "generate_image", model: IMAGE_MODEL, latency_ms: Date.now() - t0 });
+        // No campaign id: it comes from the browser, and a made-up one would fail this insert and dodge the daily limit.
+        await log("generate_image", IMAGE_MODEL, "ok");
         return json({ paths });
       }
       if (body.task === "import_brand") {
         let brand: unknown;
         try {
-          brand = await importBrand(supabase, user.id, body);
+          brand = await importBrand(meter, supabase, user.id, body);
         } catch (e) {
           console.error(e);
+          await log("import_brand", OPENAI_MODEL, "error");
           const message = e instanceof Error && e.message.startsWith("bad request:") ? e.message.slice(12).trim() : "Couldn't read your brand just now. Try again in a moment, or fill the brief in yourself.";
           return json({ error: message }, e instanceof Error && e.message.startsWith("bad request:") ? 400 : 502);
         }
-        await supabase.from("generations").insert({ user_id: user.id, kind: "import_brand", model: OPENAI_MODEL, latency_ms: Date.now() - t0 });
+        await log("import_brand", OPENAI_MODEL, "ok");
         return json({ brand });
       }
       if (body.task === "suggest_palette") {
         let palette: unknown;
         try {
-          palette = await suggestPalette(body as PaletteTask);
+          palette = await suggestPalette(meter, body as PaletteTask);
         } catch (e) {
           console.error(e);
+          await log("suggest_palette", OPENAI_MODEL, "error");
           const message = e instanceof Error && e.message.startsWith("bad request:") ? e.message.slice(12).trim() : "Couldn't suggest colors just now. Try again in a moment.";
           return json({ error: message }, e instanceof Error && e.message.startsWith("bad request:") ? 400 : 502);
         }
-        await supabase.from("generations").insert({ user_id: user.id, kind: "suggest_palette", model: OPENAI_MODEL, latency_ms: Date.now() - t0 });
+        await log("suggest_palette", OPENAI_MODEL, "ok");
         return json({ palette });
       }
       if (body.task === "generate_logo") {
         // Pictures cost far more than text, so logos get their own, tight daily limit.
         const { count: logoCount } = await supabase.from("generations").select("id", { count: "exact", head: true })
-          .eq("user_id", user.id).eq("kind", "generate_logo").gte("created_at", since);
+          .eq("user_id", user.id).eq("kind", "generate_logo").eq("status", "ok").gte("created_at", since);
         if ((logoCount ?? 0) >= 6) return json({ error: "That's plenty of logo tries for one day. Try again tomorrow, or upload your own." }, 429);
         let logos: string[];
         try {
-          logos = await generateLogos(body as LogoTask);
+          logos = await generateLogos(meter, body as LogoTask);
         } catch (e) {
           console.error(e);
+          await log("generate_logo", IMAGE_MODEL, "error");
           const message = e instanceof Error && e.message.startsWith("bad request:") ? e.message.slice(12).trim() : "The logo maker is busy. Try again in a moment; nothing was changed.";
           return json({ error: message }, e instanceof Error && e.message.startsWith("bad request:") ? 400 : 502);
         }
-        await supabase.from("generations").insert({ user_id: user.id, kind: "generate_logo", model: IMAGE_MODEL, latency_ms: Date.now() - t0 });
+        await log("generate_logo", IMAGE_MODEL, "ok");
         return json({ logos });
       }
       // A newer app talking to an older server sends tasks this version doesn't know; say so instead of "busy".
@@ -243,21 +316,26 @@ Deno.serve(async (req) => {
       const brandKit = await loadBrand(supabase, user.id, body.brand_id);
       let result: unknown;
       try {
-        result = await runTask(body as Task, brandKit);
+        result = await runTask(meter, body as Task, brandKit);
       } catch (e) {
         console.error(e);
+        await log(body.task, OPENAI_MODEL, "error");
         return json({ error: "The AI is busy. Try that again in a moment; nothing was changed." }, 502);
       }
-      await supabase.from("generations").insert({ user_id: user.id, kind: body.task, model: OPENAI_MODEL, latency_ms: Date.now() - t0 });
+      await log(body.task, OPENAI_MODEL, "ok");
       return json(result);
     }
     const brief = body as Brief;
     if (!brief.business_brief || !brief.target_audience || !brief.goal || !brief.duration_weeks) {
       return json({ error: "Brief, audience, goal and duration are required." }, 400);
     }
+    // Checked here, not up front, so reaching the campaign limit doesn't also block chat, rewrites and pictures.
+    const { count } = await supabase.from("generations").select("id", { count: "exact", head: true })
+      .eq("user_id", user.id).eq("kind", "full_campaign").eq("status", "ok").gte("created_at", since);
+    if ((count ?? 0) >= 20) return json({ error: "Daily generation limit reached. Try again tomorrow." }, 429);
 
     const brandKit = await loadBrand(supabase, user.id, body.brand_id);
-    const ai = await fetch("https://api.openai.com/v1/chat/completions", {
+    const ai = await openaiFetch(meter, "https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -271,6 +349,7 @@ Deno.serve(async (req) => {
     });
     if (!ai.ok) {
       console.error("OpenAI error", ai.status, await ai.text());
+      await log("full_campaign", OPENAI_MODEL, "error");
       return json({ error: "The AI service is busy. Try again in a moment." }, 502);
     }
     const aiJson = await ai.json();
@@ -319,16 +398,13 @@ Deno.serve(async (req) => {
     const { error: aErr } = await supabase.from("campaign_assets").insert(assets);
     if (aErr) throw aErr;
 
-    const { error: gErr } = await supabase.from("generations").insert({
-      user_id: user.id, campaign_id: campaign.id, kind: "full_campaign", model: OPENAI_MODEL,
-      prompt_tokens: aiJson.usage?.prompt_tokens, completion_tokens: aiJson.usage?.completion_tokens,
-      latency_ms: Date.now() - t0,
-    });
-    if (gErr) console.error("Failed to log generation", gErr);
+    await log("full_campaign", OPENAI_MODEL, "ok", campaign.id);
 
     return json({ campaign_id: campaign.id, latency_ms: Date.now() - t0 });
   } catch (e) {
     console.error(e);
+    // The call to OpenAI may have gone through (and cost money) before saving failed; record it.
+    if (ctx) await logGeneration(ctx, meter, "full_campaign", OPENAI_MODEL, "error");
     return json({ error: "Something broke while saving your campaign. Your brief is safe; try again." }, 500);
   }
 });
@@ -522,11 +598,11 @@ function taskPrompt(t: Task): string {
 // Brief helpers write the brief itself, so only tasks that write campaign copy follow the saved brand.
 const BRANDED_TASKS = new Set(["rewrite_item", "more_copy", "plan_chat"]);
 
-async function runTask(t: Task, brand: BrandKit | null = null) {
+async function runTask(meter: Meter, t: Task, brand: BrandKit | null = null) {
   const schema = TASK_SCHEMAS[t.task];
   if (!schema) throw new Error("Unknown task");
   if (t.task === "refine_brief_field" && !(t.field in BRIEF_FIELDS)) throw new Error("Unknown brief field");
-  const ai = await fetch("https://api.openai.com/v1/chat/completions", {
+  const ai = await openaiFetch(meter, "https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -574,12 +650,12 @@ Rules: no text, letters, numbers, logos or watermarks anywhere in the picture. N
 /** Draws the pictures, saves them in the user's own folder of the private photo bucket, and returns their paths. */
 type PhotoStorage = { storage: { from(bucket: string): { upload(path: string, body: Uint8Array, opts: { contentType: string }): Promise<{ error: unknown }> } } };
 
-async function generateImages(supabase: PhotoStorage, userId: string, t: ImageTask, brand: BrandKit | null = null): Promise<string[]> {
+async function generateImages(meter: Meter, supabase: PhotoStorage, userId: string, t: ImageTask, brand: BrandKit | null = null): Promise<string[]> {
   if (!/^[0-9a-f-]{36}$/i.test(t.campaign_id ?? "")) throw new Error("bad request: Make this picture from one of your own campaigns.");
   if (!t.item?.title) throw new Error("bad request: Give the post a title first.");
   const n = Math.min(2, Math.max(1, Math.round(Number(t.count) || 1)));
 
-  const ai = await fetch("https://api.openai.com/v1/images/generations", {
+  const ai = await openaiFetch(meter, "https://api.openai.com/v1/images/generations", {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -940,7 +1016,7 @@ function guidePart(f: GuideFile): Record<string, unknown> {
     : { type: "image_url", image_url: { url: `data:${type};base64,${data}` } };
 }
 
-async function importBrand(supabase: any, userId: string, input: ImportInput) {
+async function importBrand(meter: Meter, supabase: any, userId: string, input: ImportInput) {
   const rawUrl = typeof input.url === "string" ? input.url.trim().slice(0, 500) : "";
   const notes = typeof input.guide_text === "string" ? input.guide_text.trim().slice(0, GUIDE_TEXT_MAX) : "";
   const file = input.guide_file && typeof input.guide_file === "object" ? guidePart(input.guide_file as GuideFile) : null;
@@ -973,7 +1049,7 @@ ${site.text}
   if (notes) sections.push(`BRAND NOTES PASTED BY THE OWNER:\n"""\n${notes}\n"""`);
   if (file) sections.push("BRAND GUIDE: attached below.");
 
-  const ai = await fetch("https://api.openai.com/v1/chat/completions", {
+  const ai = await openaiFetch(meter, "https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1056,13 +1132,13 @@ Rules:
 - If current colors are given, keep the ones that work and build the rest around them.
 - Never copy a famous brand's palette. Plain English, no jargon.`;
 
-async function suggestPalette(t: PaletteTask) {
+async function suggestPalette(meter: Meter, t: PaletteTask) {
   const clip = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
   const name = clip(t.business_name, 80);
   const brief = clip(t.business_brief, 500);
   if (!name && !brief) throw new Error("bad request: Add your business name or what you sell first, so the colors suit it.");
   const current = textList(t.colors, 6, 7).filter((c) => HEX.test(c));
-  const ai = await fetch("https://api.openai.com/v1/chat/completions", {
+  const ai = await openaiFetch(meter, "https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1110,11 +1186,11 @@ Rules: a symbol only. No text, letters, numbers, initials or watermarks anywhere
 }
 
 /** Draws two logo options and returns them as data links; nothing is stored until the owner picks one. */
-async function generateLogos(t: LogoTask): Promise<string[]> {
+async function generateLogos(meter: Meter, t: LogoTask): Promise<string[]> {
   if (!t.business_name?.trim() && !t.business_brief?.trim()) {
     throw new Error("bad request: Add your business name or what you sell first, so the logo suits it.");
   }
-  const ai = await fetch("https://api.openai.com/v1/images/generations", {
+  const ai = await openaiFetch(meter, "https://api.openai.com/v1/images/generations", {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({ model: IMAGE_MODEL, prompt: logoPrompt(t), n: 2, size: "1024x1024", quality: "medium", output_format: "jpeg" }),
