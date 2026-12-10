@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { invoke, type BriefInput } from '@/lib/campaigns';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 
@@ -6,8 +6,8 @@ export const BRAND_BUCKET = 'brand-assets';
 export const MAX_COLORS = 6;
 export const MAX_AVOID = 12;
 
-/** The owner's saved brand, kept on their profile. */
-export type Brand = {
+/** The editable parts of a brand. */
+export type BrandData = {
   website_url: string | null;
   business_name: string | null;
   business_brief: string | null;
@@ -18,12 +18,14 @@ export type Brand = {
   brand_colors: string[];
   brand_fonts: string[];
   logo_path: string | null;
-  brand_updated_at: string | null;
 };
 
-/** What reading a website gives back, before the owner saves it. */
+/** One of the owner's saved brands. */
+export type Brand = BrandData & { id: string };
+
+/** What reading a website or brand guide gives back, before the owner saves it. */
 export type ImportedBrand = {
-  website_url: string;
+  website_url: string | null;
   business_name: string;
   business_brief: string;
   target_audience: string;
@@ -36,7 +38,7 @@ export type ImportedBrand = {
   logo_path: string | null;
 };
 
-export const EMPTY_BRAND: Brand = {
+export const EMPTY_BRAND: BrandData = {
   website_url: null,
   business_name: null,
   business_brief: null,
@@ -47,10 +49,9 @@ export const EMPTY_BRAND: Brand = {
   brand_colors: [],
   brand_fonts: [],
   logo_path: null,
-  brand_updated_at: null,
 };
 
-const COLUMNS = Object.keys(EMPTY_BRAND).join(', ');
+const COLUMNS = ['id', ...Object.keys(EMPTY_BRAND)].join(', ');
 const HEX = /^#[0-9a-f]{6}$/i;
 
 async function currentUserId(): Promise<string | null> {
@@ -61,28 +62,18 @@ async function currentUserId(): Promise<string | null> {
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
-// One shared copy, so the brief, the My brand page and the Flaunt check agree without asking the server each time.
-let cached: { userId: string; brand: Brand } | null = null;
-const listeners = new Set<(b: Brand | null) => void>();
+// One shared copy, so the brief, the My brand page and a campaign agree without asking the server each time.
+let cached: { userId: string; brands: Brand[] } | null = null;
+const listeners = new Set<(brands: Brand[]) => void>();
 
-function publish(brand: Brand | null) {
-  listeners.forEach((fn) => fn(brand));
+function publish(brands: Brand[]) {
+  listeners.forEach((fn) => fn(brands));
 }
 
-/** Loads the saved brand. Null when signed out, or when nothing has been saved yet. */
-export async function loadBrand(force = false): Promise<Brand | null> {
-  const userId = await currentUserId();
-  if (!userId) return null;
-  if (!force && cached?.userId === userId) return cached.brand;
-  const { data, error } = await supabase.from('profiles').select(COLUMNS).eq('id', userId).maybeSingle();
-  if (error) {
-    // Most likely the brand columns don't exist yet; the rest of the app works without a brand.
-    console.warn('Could not load the brand', error);
-    return null;
-  }
-  const row = (data ?? {}) as unknown as Record<string, unknown>;
+function toBrand(row: Record<string, unknown>): Brand {
   const text = (k: keyof Brand) => (typeof row[k] === 'string' ? (row[k] as string) : null);
-  const brand: Brand = {
+  return {
+    id: String(row.id),
     website_url: text('website_url'),
     business_name: text('business_name'),
     business_brief: text('business_brief'),
@@ -93,36 +84,67 @@ export async function loadBrand(force = false): Promise<Brand | null> {
     brand_colors: list(row.brand_colors).filter((c) => HEX.test(c)),
     brand_fonts: list(row.brand_fonts),
     logo_path: text('logo_path'),
-    brand_updated_at: text('brand_updated_at'),
   };
-  cached = { userId, brand };
-  publish(brand);
-  return brand;
 }
 
-/** Saves brand changes to the owner's profile. Removes the old logo file when it is replaced. */
-export async function saveBrand(patch: Partial<Brand>): Promise<Brand> {
+/** Loads the owner's saved brands, oldest first. Empty when signed out. */
+export async function loadBrands(): Promise<Brand[]> {
+  const userId = await currentUserId();
+  if (!userId) return [];
+  if (cached?.userId === userId) return cached.brands;
+  const { data, error } = await supabase.from('brands').select(COLUMNS).eq('user_id', userId).order('created_at');
+  if (error) {
+    console.warn('Could not load the brands', error);
+    throw new Error("Couldn't load your brands. Check your connection and try again.");
+  }
+  const brands = ((data ?? []) as unknown as Record<string, unknown>[]).map(toBrand);
+  cached = { userId, brands };
+  publish(brands);
+  return brands;
+}
+
+/** Saves a brand: a new one when `id` is null, otherwise changes to that brand. Removes the old logo file when it is replaced. */
+export async function saveBrand(id: string | null, patch: Partial<BrandData>): Promise<Brand> {
   const userId = await currentUserId();
   if (!userId) throw new Error('Sign in to save your brand.');
-  const before = await loadBrand();
-  const clean: Partial<Brand> = { ...patch, brand_updated_at: new Date().toISOString() };
+  const brands = await loadBrands();
+  const before = brands.find((b) => b.id === id);
+  const clean: Partial<BrandData> = { ...patch };
   for (const key of ['website_url', 'business_name', 'business_brief', 'target_audience', 'default_tone', 'brand_voice'] as const) {
     if (key in clean) clean[key] = clean[key]?.trim() || null;
   }
   if (clean.words_avoid) clean.words_avoid = dedupe(clean.words_avoid).slice(0, MAX_AVOID);
   if (clean.brand_colors) clean.brand_colors = dedupe(clean.brand_colors.map((c) => c.toLowerCase()).filter((c) => HEX.test(c))).slice(0, MAX_COLORS);
-  const { error } = await supabase.from('profiles').update(clean).eq('id', userId);
-  if (error) {
+  const table = supabase.from('brands');
+  const { data, error } = await (id
+    ? table.update({ ...clean, updated_at: new Date().toISOString() }).eq('id', id)
+    : table.insert({ ...clean, user_id: userId })
+  )
+    .select(COLUMNS)
+    .single();
+  if (error || !data) {
     console.error(error);
     throw new Error("Couldn't save your brand. Check your connection and try again.");
   }
-  if ('logo_path' in patch && before?.logo_path && before.logo_path !== patch.logo_path) {
+  if (before?.logo_path && 'logo_path' in patch && before.logo_path !== patch.logo_path) {
     void supabase.storage.from(BRAND_BUCKET).remove([before.logo_path]);
   }
-  const brand = { ...(before ?? EMPTY_BRAND), ...clean } as Brand;
-  cached = { userId, brand };
-  publish(brand);
+  const brand = toBrand(data as unknown as Record<string, unknown>);
+  cached = { userId, brands: before ? brands.map((b) => (b.id === brand.id ? brand : b)) : [...brands, brand] };
+  publish(cached.brands);
   return brand;
+}
+
+/** Deletes a brand and its logo. Campaigns made with it stay, but no longer follow a brand. */
+export async function deleteBrand(brand: Brand): Promise<void> {
+  const { error } = await supabase.from('brands').delete().eq('id', brand.id);
+  if (error) {
+    console.error(error);
+    throw new Error("Couldn't delete that brand. Check your connection and try again.");
+  }
+  if (brand.logo_path) void supabase.storage.from(BRAND_BUCKET).remove([brand.logo_path]);
+  if (cached) cached = { ...cached, brands: cached.brands.filter((b) => b.id !== brand.id) };
+  publish(cached?.brands ?? []);
 }
 
 function dedupe(values: string[]): string[] {
@@ -139,8 +161,63 @@ function dedupe(values: string[]): string[] {
 
 /** Reads the owner's website and suggests a brand. Nothing is saved until they choose to. */
 export async function importBrandFromWebsite(url: string): Promise<ImportedBrand> {
-  const data = await invoke<{ brand?: ImportedBrand }>({ task: 'import_brand', url });
-  if (!data?.brand) throw new Error("Couldn't read that site. Try again, or fill the brief in yourself.");
+  return importBrandFrom({ url });
+}
+
+export const GUIDE_ACCEPT = 'application/pdf,image/png,image/jpeg,image/webp,text/plain,text/markdown,.md,.txt';
+export const GUIDE_MAX_MB = 8;
+export const GUIDE_TEXT_MAX = 30_000;
+
+export type BrandSources = {
+  url?: string;
+  /** Notes the owner pasted, such as their brand guidelines. */
+  notes?: string;
+  /** An uploaded brand guide: a PDF, an image, or a plain text file. */
+  guide?: File | null;
+};
+
+const readAs = (file: File, how: 'text' | 'dataUrl') =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error(`Couldn't open ${file.name}. Try another copy, or paste its text instead.`));
+    if (how === 'text') reader.readAsText(file);
+    else reader.readAsDataURL(file);
+  });
+
+export function isTextGuide(file: File) {
+  return file.type.startsWith('text/') || /\.(md|txt)$/i.test(file.name);
+}
+
+/** Checks a brand guide before it is read. Returns a message the owner can act on, or null when it's fine. */
+export function guideProblem(file: File): string | null {
+  const ok = isTextGuide(file) || ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(file.type);
+  if (!ok) return 'Upload your brand guide as a PDF, an image (PNG, JPEG, WebP) or a text file, or paste its text below.';
+  if (file.size > GUIDE_MAX_MB * 1024 * 1024) return `That file is over ${GUIDE_MAX_MB} MB. Upload a smaller copy, or paste its text below.`;
+  return null;
+}
+
+/** Suggests a brand from any mix of a website, an uploaded brand guide and pasted notes. Nothing is saved until the owner chooses to. */
+export async function importBrandFrom(sources: BrandSources): Promise<ImportedBrand> {
+  const body: Record<string, unknown> = { task: 'import_brand' };
+  if (sources.url?.trim()) body.url = sources.url.trim();
+  const notes: string[] = [];
+  if (sources.notes?.trim()) notes.push(sources.notes.trim());
+  if (sources.guide) {
+    const problem = guideProblem(sources.guide);
+    if (problem) throw new Error(problem);
+    if (isTextGuide(sources.guide)) {
+      // Text files go in as notes, so the AI reads them the same way as pasted text.
+      const text = (await readAs(sources.guide, 'text')).trim();
+      if (text) notes.push(`From ${sources.guide.name}:\n${text}`);
+    } else {
+      body.guide_file = { name: sources.guide.name, type: sources.guide.type, data: await readAs(sources.guide, 'dataUrl') };
+    }
+  }
+  if (notes.length) body.guide_text = notes.join('\n\n').slice(0, GUIDE_TEXT_MAX);
+  if (!body.url && !body.guide_text && !body.guide_file) throw new Error('Add your website, a brand guide, or some notes about your brand first.');
+  const data = await invoke<{ brand?: ImportedBrand }>(body);
+  if (!data?.brand) throw new Error("Couldn't read your brand. Try again, or fill the fields in yourself.");
   return data.brand;
 }
 
@@ -192,7 +269,7 @@ export async function logoOptionToFile(dataUrl: string): Promise<File> {
 }
 
 /** Turns an imported website into brand fields ready to save. */
-export function brandFromImport(b: ImportedBrand): Partial<Brand> {
+export function brandFromImport(b: ImportedBrand): Partial<BrandData> {
   return {
     website_url: b.website_url,
     business_name: b.business_name,
@@ -207,8 +284,8 @@ export function brandFromImport(b: ImportedBrand): Partial<Brand> {
   };
 }
 
-export function hasBrand(b: Brand | null): b is Brand {
-  return !!b && !!(b.business_name || b.business_brief || b.brand_voice);
+export function brandName(b: Brand): string {
+  return b.business_name?.trim() || 'Unnamed brand';
 }
 
 /** The brief answers a saved brand can fill in. */
@@ -221,37 +298,39 @@ export function briefFromBrand(b: Brand): Partial<BriefInput> {
   return out;
 }
 
-/** Words the owner never wants in their copy, for the Flaunt check. */
-export function avoidWords(): string[] {
-  return cached?.brand.words_avoid ?? [];
-}
-
-/** The saved brand, loaded once and kept in step with saves anywhere in the app. */
-export function useBrand(enabled = true) {
-  const [brand, setBrand] = useState<Brand | null>(cached?.brand ?? null);
+/** The saved brands, loaded once and kept in step with saves anywhere in the app. */
+export function useBrands(enabled = true) {
+  const [brands, setBrands] = useState<Brand[]>(cached?.brands ?? []);
   const [loading, setLoading] = useState(enabled && !cached);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    listeners.add(setBrand);
-    loadBrand()
-      .then((b) => active && setBrand(b))
+    listeners.add(setBrands);
+    loadBrands()
+      .then((b) => active && setBrands(b))
+      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Couldn't load your brands."))
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
-      listeners.delete(setBrand);
+      listeners.delete(setBrands);
     };
   }, [enabled]);
 
-  return { brand, loading };
+  return { brands, loading, error };
 }
 
-/** Forget the cached brand, e.g. after signing out. */
+/** Forget the cached brands, e.g. after signing out. */
 export function clearBrandCache() {
   cached = null;
-  publish(null);
+  publish([]);
 }
+
+/** Words the open campaign's brand never wants in its copy, for the Flaunt check. */
+const AvoidWordsContext = createContext<string[]>([]);
+export const AvoidWordsProvider = AvoidWordsContext.Provider;
+export const useAvoidWords = () => useContext(AvoidWordsContext);
 
 /** Shrinks a logo to at most 512px and keeps its transparency, then stores it in the owner's brand folder. */
 export async function uploadLogo(file: File): Promise<string> {

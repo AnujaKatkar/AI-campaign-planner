@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { AlertCircle, ArrowLeft, ArrowRight, Check, Globe, ListChecks, Lock, MessagesSquare, Palette } from 'lucide-react';
 import BriefChat, { type BrainstormMessage } from '@/components/brief/BriefChat';
 import StepFields from '@/components/brief/StepFields';
 import WebsiteImport from '@/components/brief/WebsiteImport';
-import { briefFromBrand, hasBrand, useBrand } from '@/lib/brand';
+import { brandName, briefFromBrand, useBrands, type Brand } from '@/lib/brand';
 import { generateCampaign, type BriefInput } from '@/lib/campaigns';
 import { MUST_HAVES, STEP_COPY, STEP_IDS, briefStrength, hasValue, type StepId } from '@/lib/briefSteps';
 
@@ -12,7 +12,9 @@ type BriefWizardProps = {
   onNeedAuth: () => void;
   onCreated: (campaignId: string) => void;
   onExit: () => void;
-  onEditBrand: () => void;
+  onEditBrand: (brandId: string) => void;
+  /** Opened from My brand: start a fresh brief for this brand instead of resuming a draft or asking how to start. */
+  startBrandId?: string | null;
 };
 
 const GENERATING_STEPS = [
@@ -36,13 +38,13 @@ const INITIAL_VALUES: Partial<BriefInput> = {
 };
 
 type Mode = 'choose' | 'website' | 'chat' | 'form';
-type Draft = { values: Partial<BriefInput>; index: number; mode: Mode; chat: BrainstormMessage[] };
+type Draft = { values: Partial<BriefInput>; index: number; mode: Mode; chat: BrainstormMessage[]; brandId: string | null };
 
 function loadDraft(): Draft {
   try {
     const saved = sessionStorage.getItem(DRAFT_KEY);
     if (saved) {
-      const draft = { values: INITIAL_VALUES, index: 0, chat: [], ...(JSON.parse(saved) as Partial<Draft>) };
+      const draft = { values: INITIAL_VALUES, index: 0, chat: [], brandId: null, ...(JSON.parse(saved) as Partial<Draft>) };
       // Only resume a chat or form that has something in it; an untouched draft starts at the choice again.
       const started = draft.chat.length > 0 || draft.index > 0 || MUST_HAVES.some((f) => hasValue(draft.values, f.key));
       return { ...draft, mode: started && draft.mode !== 'website' ? (draft.mode ?? 'form') : 'choose' };
@@ -50,7 +52,7 @@ function loadDraft(): Draft {
   } catch {
     // Start fresh.
   }
-  return { values: INITIAL_VALUES, index: 0, mode: 'choose', chat: [] };
+  return { values: INITIAL_VALUES, index: 0, mode: 'choose', chat: [], brandId: null };
 }
 
 function isStepComplete(step: StepId, values: Partial<BriefInput>): boolean {
@@ -95,10 +97,15 @@ function toBrief(values: Partial<BriefInput>): BriefInput {
 
 const STRENGTH_STYLES = ['bg-rose', 'bg-honey', 'bg-sage'];
 
-export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, onEditBrand }: BriefWizardProps) {
-  const [{ values, index, mode, chat }, setDraft] = useState(loadDraft);
-  const { brand } = useBrand(signedIn);
-  const [fromBrand, setFromBrand] = useState(false);
+export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, onEditBrand, startBrandId = null }: BriefWizardProps) {
+  const [{ values, index, mode, chat, brandId }, setDraft] = useState<Draft>(() =>
+    startBrandId ? { values: INITIAL_VALUES, index: 0, mode: 'form', chat: [], brandId: null } : loadDraft(),
+  );
+  const { brands } = useBrands(signedIn);
+  // The brand this campaign will follow, or null for none.
+  const brand = brands.find((b) => b.id === brandId) ?? null;
+  // The website screen's Back returns to whichever way of starting the owner came from.
+  const [websiteReturn, setWebsiteReturn] = useState<Mode>('choose');
   const [generating, setGenerating] = useState(false);
   const [lineIndex, setLineIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -118,25 +125,65 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ values, index, mode, chat }));
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ values, index, mode, chat, brandId }));
     } catch {
       // The draft just won't survive a reload.
     }
-  }, [values, index, mode, chat]);
+  }, [values, index, mode, chat, brandId]);
 
-  // A saved brand fills in the answers it knows, without overwriting anything already typed.
-  useEffect(() => {
-    if (!hasBrand(brand)) return;
-    const known = briefFromBrand(brand);
+  /**
+   * Picks the brand this campaign follows, or none. The brand fills in the answers it knows; anything the owner typed stays,
+   * and answers left over from a brand picked before are taken out so two brands never mix.
+   */
+  function pickBrand(next: Brand | null, jumpToGap = false) {
     setDraft((d) => {
-      const patch = Object.fromEntries(
-        Object.entries(known).filter(([k]) => !hasValue(d.values, k as keyof BriefInput)),
-      ) as Partial<BriefInput>;
-      if (Object.keys(patch).length === 0) return d;
-      setFromBrand(true);
-      return { ...d, values: { ...d.values, ...patch } };
+      const values: Record<string, unknown> = { ...d.values };
+      const before = brands.find((b) => b.id === d.brandId);
+      for (const [k, v] of Object.entries(before ? briefFromBrand(before) : {})) if (values[k] === v) delete values[k];
+      for (const [k, v] of Object.entries(next ? briefFromBrand(next) : {})) if (!hasValue(values as Partial<BriefInput>, k as keyof BriefInput)) values[k] = v;
+      const filled = values as Partial<BriefInput>;
+      const index = jumpToGap ? Math.max(0, STEP_IDS.findIndex((st) => !isStepComplete(st, filled))) : d.index;
+      return { ...d, values: filled, brandId: next?.id ?? null, index };
     });
-  }, [brand]);
+  }
+
+  // Opened from My brand's "Start a campaign with it": fill from that brand, once, as soon as it has loaded.
+  const startBrand = brands.find((b) => b.id === startBrandId) ?? null;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!startBrand || started.current) return;
+    started.current = true;
+    pickBrand(startBrand, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startBrand]);
+
+  const brandSelect = brands.length > 0 && (
+    <label className="flex items-center gap-2 text-sm">
+      <Palette className="h-4 w-4 shrink-0 text-teal" aria-hidden />
+      <span className="font-semibold">Brand</span>
+      <select
+        className="max-w-[12rem] rounded-full border-2 border-line bg-surface px-3 py-1.5 text-sm font-semibold text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-teal"
+        value={brand?.id ?? ''}
+        onChange={(e) => pickBrand(brands.find((b) => b.id === e.target.value) ?? null)}
+      >
+        <option value="">No brand</option>
+        {brands.map((b) => (
+          <option key={b.id} value={b.id}>
+            {brandName(b)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
+  function openWebsite() {
+    if (!signedIn) {
+      onNeedAuth();
+      return;
+    }
+    setWebsiteReturn(mode);
+    setMode('website');
+  }
 
   useEffect(() => {
     if (!generating) return;
@@ -163,7 +210,7 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
     setLineIndex(0);
     setGenerating(true);
     try {
-      const campaignId = await generateCampaign(toBrief(values));
+      const campaignId = await generateCampaign(toBrief(values), brandId);
       sessionStorage.removeItem(DRAFT_KEY);
       onCreated(campaignId);
     } catch (err) {
@@ -224,12 +271,14 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
     return (
       <WebsiteImport
         signedIn={signedIn}
+        brand={brand}
         onNeedAuth={onNeedAuth}
-        onCancel={() => setMode('choose')}
-        onUse={(found) => {
-          const next = { ...values, ...found };
-          setFromBrand(false);
-          setDraft((d) => ({ ...d, values: next, mode: 'form', index: Math.max(0, STEP_IDS.findIndex((s) => !isStepComplete(s, next))) }));
+        onCancel={() => setMode(websiteReturn)}
+        onUse={(found, savedAs) => {
+          // Switching to the website partway through keeps what the owner already typed; the site only fills the gaps.
+          const fresh = Object.fromEntries(Object.entries(found).filter(([k]) => !hasValue(values, k as keyof BriefInput))) as Partial<BriefInput>;
+          const next = { ...values, ...fresh };
+          setDraft((d) => ({ ...d, values: next, brandId: savedAs?.id ?? d.brandId, mode: 'form', index: Math.max(0, STEP_IDS.findIndex((s) => !isStepComplete(s, next))) }));
         }}
       />
     );
@@ -243,10 +292,36 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
         </button>
         <h1 className="mt-6 text-4xl font-extrabold md:text-5xl">How do you want to start?</h1>
         <p className="mt-3 text-lg text-muted">Whichever you pick, you end up with the same brief, and you can switch any time.</p>
+        {brands.length > 0 && (
+          <div className="card mt-8 p-5" role="group" aria-labelledby="brief-brand">
+            <p id="brief-brand" className="flex items-center gap-2 font-display text-xl font-extrabold">
+              <Palette className="h-5 w-5 text-teal" aria-hidden /> Which brand is this for?
+            </p>
+            <p className="mt-1 text-muted">The brand fills in the answers it knows, and the posts follow its voice and colors.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {[null, ...brands].map((b) => {
+                const selected = (b?.id ?? null) === (brand?.id ?? null);
+                return (
+                  <button
+                    key={b?.id ?? 'none'}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => pickBrand(b)}
+                    className={`rounded-full border-2 px-4 py-2 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-teal ${
+                      selected ? 'border-ink bg-ink text-cream' : 'border-line bg-surface text-ink hover:border-muted'
+                    }`}
+                  >
+                    {b ? brandName(b) : 'No brand'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="mt-8 grid gap-4 md:grid-cols-3">
           <button
             type="button"
-            onClick={() => (signedIn ? setMode('website') : onNeedAuth())}
+            onClick={openWebsite}
             className="card flex flex-col items-start p-6 text-left transition-colors hover:border-teal focus:outline-none focus-visible:ring-2 focus-visible:ring-teal"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose/15">
@@ -274,7 +349,7 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
           </button>
           <button
             type="button"
-            onClick={() => setMode('form')}
+            onClick={() => setMode('form', Math.max(0, firstIncomplete))}
             className="card flex flex-col items-start p-6 text-left transition-colors hover:border-teal focus:outline-none focus-visible:ring-2 focus-visible:ring-teal"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-honey/25">
@@ -295,12 +370,23 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
     return (
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-5 md:py-10">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button type="button" onClick={onExit} className="text-sm font-semibold text-muted hover:text-ink">
-            Cancel
-          </button>
-          <button type="button" onClick={() => setMode('form', firstIncomplete === -1 ? 0 : firstIncomplete)} className="btn-soft">
-            <ListChecks className="h-4 w-4" aria-hidden /> Switch to step by step
-          </button>
+          <div className="flex items-center gap-4">
+            <button type="button" onClick={() => setMode('choose')} className="inline-flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-ink">
+              <ArrowLeft className="h-4 w-4" aria-hidden /> Back
+            </button>
+            <button type="button" onClick={onExit} className="text-sm font-semibold text-muted hover:text-ink">
+              Cancel
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {brandSelect}
+            <button type="button" onClick={openWebsite} className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal hover:underline">
+              <Globe className="h-4 w-4" aria-hidden /> Read my website
+            </button>
+            <button type="button" onClick={() => setMode('form', firstIncomplete === -1 ? 0 : firstIncomplete)} className="btn-soft">
+              <ListChecks className="h-4 w-4" aria-hidden /> Switch to step by step
+            </button>
+          </div>
         </div>
         <h1 className="mt-5 text-3xl font-extrabold md:text-4xl">Brainstorm with Flaunt</h1>
         <p className="mt-2 text-muted">Talk it through. Your brief fills in on the right as you decide things.</p>
@@ -325,12 +411,15 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
   return (
     <div className="mx-auto max-w-2xl px-4 py-10 sm:px-5 md:py-12">
       <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <button type="button" onClick={onExit} className="text-sm font-semibold text-muted hover:text-ink">
             Cancel
           </button>
           <button type="button" onClick={() => setMode('chat')} className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal hover:underline">
             <MessagesSquare className="h-4 w-4" aria-hidden /> Brainstorm instead
+          </button>
+          <button type="button" onClick={openWebsite} className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal hover:underline">
+            <Globe className="h-4 w-4" aria-hidden /> Read my website
           </button>
         </div>
         <p className="font-mono text-sm text-muted">
@@ -359,14 +448,15 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
           <span className="text-sm font-bold">{strength.label}</span>
         </div>
         {strength.tip && <p className="mt-1.5 text-sm text-teal">Tip: {strength.tip}</p>}
-        {fromBrand && (
-          <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl bg-teal/10 px-4 py-2.5 text-sm">
-            <Palette className="h-4 w-4 text-teal" aria-hidden />
-            Some answers are filled in from your brand.
-            <button type="button" onClick={onEditBrand} className="font-bold text-teal hover:underline">
-              Edit brand
-            </button>
-          </p>
+        {brandSelect && (
+          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-teal/10 px-4 py-2.5">
+            {brandSelect}
+            {brand && (
+              <button type="button" onClick={() => onEditBrand(brand.id)} className="text-sm font-bold text-teal hover:underline">
+                Edit brand
+              </button>
+            )}
+          </div>
         )}
 
         <h1 className="mt-6 text-3xl font-extrabold md:text-4xl">
@@ -397,9 +487,8 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
         <div className="mt-8 flex items-center justify-between gap-4">
           <button
             type="button"
-            onClick={() => setIndex((i) => Math.max(0, i - 1))}
-            disabled={index === 0}
-            className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold text-ink hover:bg-blush disabled:invisible"
+            onClick={() => (index === 0 ? setMode('choose') : setIndex((i) => i - 1))}
+            className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold text-ink hover:bg-blush"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden /> Back
           </button>

@@ -7,7 +7,7 @@ import CampaignWorkspace, { type WorkspaceSource } from '@/pages/CampaignWorkspa
 import HowItWorks from '@/pages/HowItWorks';
 import SamplePicker from '@/pages/SamplePicker';
 import BrandKit from '@/pages/BrandKit';
-import { clearBrandCache, loadBrand } from '@/lib/brand';
+import { clearBrandCache } from '@/lib/brand';
 import SiteHeader from '@/components/SiteHeader';
 import SiteFooter from '@/components/SiteFooter';
 import { ToastProvider, useToast } from '@/components/Toast';
@@ -26,6 +26,10 @@ function App() {
   const [afterAuth, setAfterAuth] = useState<Screen>('library');
   const [source, setSource] = useState<WorkspaceSource | null>(null);
   const [justCreated, setJustCreated] = useState(false);
+  // Set when the brief is opened from My brand, so it starts from that brand rather than the "how do you want to start?" choice.
+  const [briefBrandId, setBriefBrandId] = useState<string | null>(null);
+  // Which brand My brand opens on (null for the list). `visit` reopens the list when My brand is clicked again.
+  const [brandPage, setBrandPage] = useState<{ editId: string | null; visit: number }>({ editId: null, visit: 0 });
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -37,14 +41,14 @@ function App() {
     if (!loading && !session && needsAccount) setScreen('landing');
   }, [loading, session, needsAccount]);
 
-  // Load the saved brand once signed in, so the Flaunt check knows the words to avoid.
   const userId = session?.user.id;
   useEffect(() => {
-    if (userId) void loadBrand();
-    else clearBrandCache();
+    if (!userId) clearBrandCache();
   }, [userId]);
 
   function go(next: Screen) {
+    if (next === 'brief') setBriefBrandId(null);
+    if (next === 'brand') setBrandPage((b) => ({ editId: null, visit: b.visit + 1 }));
     setPrevious(screen);
     setScreen(next);
   }
@@ -114,6 +118,8 @@ function App() {
           )}
           {screen === 'brief' && (
             <BriefWizard
+              key={briefBrandId ?? 'brief'}
+              startBrandId={briefBrandId}
               signedIn={!!session}
               onNeedAuth={() => {
                 setAfterAuth('brief');
@@ -121,7 +127,10 @@ function App() {
               }}
               onCreated={(id) => openCampaign(id, true)}
               onExit={() => go(session ? 'library' : 'landing')}
-              onEditBrand={() => go('brand')}
+              onEditBrand={(id) => {
+                go('brand');
+                setBrandPage((b) => ({ ...b, editId: id }));
+              }}
             />
           )}
           {screen === 'library' && <CampaignLibrary onStart={() => go('brief')} onSample={() => go('samples')} onOpen={(id) => openCampaign(id)} />}
@@ -136,7 +145,17 @@ function App() {
               onMoreSamples={() => go('samples')}
             />
           )}
-          {screen === 'brand' && session && <BrandKit onBack={() => go(previous === 'brand' ? 'library' : previous)} onStart={() => go('brief')} />}
+          {screen === 'brand' && session && (
+            <BrandKit
+              key={`${brandPage.visit}-${brandPage.editId ?? ''}`}
+              editId={brandPage.editId}
+              onBack={() => go(previous === 'brand' ? 'library' : previous)}
+              onStart={(id) => {
+                go('brief');
+                setBriefBrandId(id);
+              }}
+            />
+          )}
           {screen === 'how' && <HowItWorks onBack={() => go(previous === 'how' ? 'landing' : previous)} onSample={() => openSample('coffee')} />}
           {screen === 'samples' && (
             <SamplePicker onBack={() => go(previous === 'samples' ? 'landing' : previous)} onOpen={(id) => openSample(id)} onStart={() => go('brief')} />

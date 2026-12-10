@@ -16,6 +16,7 @@ import {
   type RewriteStyle,
 } from '@/lib/campaigns';
 import { CHANNEL_META, assetSizeFor, channelsOf } from '@/lib/channels';
+import { useAvoidWords } from '@/lib/brand';
 import { flauntCheck } from '@/lib/check';
 import { RESULT_HINTS, goalLabelFor } from '@/lib/goals';
 import { photosOf } from '@/lib/media';
@@ -43,6 +44,7 @@ const REWRITES: { style: RewriteStyle; label: string; icon: typeof Sparkles }[] 
 
 export default function ItemEditor({ campaign, item, store, onChange, onDelete, onClose, onAsk }: ItemEditorProps) {
   const toast = useToast();
+  const avoid = useAvoidWords();
   const [draft, setDraft] = useState(item);
   const [rewriting, setRewriting] = useState<RewriteStyle | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -52,7 +54,7 @@ export default function ItemEditor({ campaign, item, store, onChange, onDelete, 
     setDraft((d) => ({ ...item, ...pickDirty(d, item) }));
   }, [item]);
 
-  const issues = flauntCheck(draft);
+  const issues = flauntCheck(draft, avoid);
   const channels = channelsOf(draft);
 
   /** Turns a channel on or off. The first one picked stays the main channel; there is always at least one. */

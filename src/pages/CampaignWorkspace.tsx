@@ -30,6 +30,7 @@ import {
   type ItemStatus,
   type NewItem,
 } from '@/lib/campaigns';
+import { AvoidWordsProvider, brandName, useBrands } from '@/lib/brand';
 import type { ChatMessage, PlanOp } from '@/lib/assistant';
 import { celebrate } from '@/lib/confetti';
 import { phaseForDate } from '@/lib/phases';
@@ -80,6 +81,9 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
   // The coffee sample keeps the original key so earlier chats survive.
   const chatKey = `flaunt.askChat.${source.kind === 'remote' ? source.id : sampleId === 'coffee' ? 'sample' : `sample-${sampleId}`}`;
   const [chat, setChat] = useState<ChatMessage[]>(() => loadChat(chatKey));
+  // The brand this campaign follows. Samples never have one.
+  const { brands } = useBrands(!isSample);
+  const brand = brands.find((b) => b.id === campaign?.brand_id) ?? null;
   const campaignRef = useRef(campaign);
   campaignRef.current = campaign;
 
@@ -380,7 +384,15 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
     updateItem(item.id, { status: item.status === 'done' ? 'draft' : 'done' });
   }
 
+  function changeBrand(id: string | null) {
+    const before = campaignRef.current;
+    if (!before) return;
+    setCampaign({ ...before, brand_id: id });
+    void save(() => store.updateCampaign({ brand_id: id }), before, 'Brand changed. New posts, rewrites and pictures will follow it.');
+  }
+
   return (
+    <AvoidWordsProvider value={brand?.words_avoid ?? NO_WORDS}>
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-5 md:py-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BackLink onBack={onBack} label={isSample ? 'Home' : 'All campaigns'} />
@@ -416,7 +428,26 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
         <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-honey/20 blur-3xl" aria-hidden />
         <div className="relative grid gap-8 lg:grid-cols-[1fr_17rem]">
           <div className="min-w-0">
-            <p className="eyebrow">{campaign.business_name}</p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="eyebrow">{campaign.business_name}</p>
+              {!isSample && brands.length > 0 && (
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="font-semibold">Brand</span>
+                  <select
+                    className="max-w-[12rem] rounded-full border-2 border-line bg-surface px-3 py-1.5 text-sm font-semibold text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-teal"
+                    value={brand?.id ?? ''}
+                    onChange={(e) => changeBrand(e.target.value || null)}
+                  >
+                    <option value="">No brand</option>
+                    {brands.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {brandName(b)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
             <h1 className="mt-2 text-4xl font-extrabold md:text-5xl">{campaign.name}</h1>
             {campaign.big_idea && <p className="mt-3 max-w-2xl text-lg">{campaign.big_idea}</p>}
             {campaign.tagline && (
@@ -580,10 +611,12 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
       )}
       {showRecap && <RecapModal campaign={campaign} onClose={() => setShowRecap(false)} />}
     </div>
+    </AvoidWordsProvider>
   );
 }
 
 const MAX_SAVED_MESSAGES = 60;
+const NO_WORDS: string[] = [];
 
 /** Each campaign keeps its own Ask Flaunt chat in this browser. */
 function loadChat(key: string): ChatMessage[] {

@@ -1,12 +1,11 @@
 import type { CalendarItem } from '@/lib/campaigns';
-import { avoidWords } from '@/lib/brand';
 
 export type CheckIssue = { id: string; message: string };
 
 const RISKY = /\b(best|guaranteed?|guarantees|number one|no\.? ?1)\b|#1\b|\d+(\.\d+)?\s?%/i;
 
 /** The Flaunt check: catches the things that get small businesses in trouble or get ignored. */
-export function flauntCheck(item: Pick<CalendarItem, 'title' | 'hook' | 'body' | 'cta'>, avoid: string[] = avoidWords()): CheckIssue[] {
+export function flauntCheck(item: Pick<CalendarItem, 'title' | 'hook' | 'body' | 'cta'>, avoid: string[]): CheckIssue[] {
   const issues: CheckIssue[] = [];
   const text = [item.title, item.hook, item.body, item.cta].filter(Boolean).join(' ');
   const risky = text.match(RISKY);

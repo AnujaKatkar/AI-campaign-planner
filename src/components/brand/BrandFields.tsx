@@ -9,13 +9,13 @@ import {
   suggestPalette,
   uploadLogo,
   useLogoUrl,
-  type Brand,
+  type BrandData,
   type SuggestedColor,
 } from '@/lib/brand';
 import { useToast } from '@/components/Toast';
 
 export type BrandDraft = Pick<
-  Brand,
+  BrandData,
   'business_name' | 'business_brief' | 'target_audience' | 'default_tone' | 'brand_voice' | 'words_avoid' | 'brand_colors' | 'brand_fonts' | 'logo_path'
 >;
 
@@ -79,7 +79,7 @@ export default function BrandFields({ value, onChange }: BrandFieldsProps) {
             onChange={(e) => onChange({ brand_voice: e.target.value })}
             placeholder="Friendly and down to earth. Short sentences, a little cheeky, never pushy."
           />
-          <p className="mt-1.5 text-sm text-muted">Flaunt follows this in every post, rewrite and chat reply.</p>
+          <p className="mt-1.5 text-sm text-muted">Campaigns for this brand follow this in every post, rewrite and chat reply.</p>
         </div>
         <WordList words={value.words_avoid} onChange={(words_avoid) => onChange({ words_avoid })} />
       </section>
@@ -90,7 +90,7 @@ export default function BrandFields({ value, onChange }: BrandFieldsProps) {
         <ColorList colors={value.brand_colors} ctx={value} onChange={(brand_colors) => onChange({ brand_colors })} />
         {value.brand_fonts.length > 0 && (
           <div>
-            <p className="label">Fonts on your site</p>
+            <p className="label">Brand fonts</p>
             <div className="flex flex-wrap gap-2">
               {value.brand_fonts.map((font) => (
                 <span key={font} className="pill border border-line bg-surface text-sm">

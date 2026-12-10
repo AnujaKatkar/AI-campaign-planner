@@ -2,32 +2,38 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { AlertCircle, ArrowRight, Check, Globe, Loader2, Lock } from 'lucide-react';
 import BrandFields, { type BrandDraft } from '@/components/brand/BrandFields';
 import type { BriefInput } from '@/lib/campaigns';
-import { brandFromImport, importBrandFromWebsite, saveBrand, useBrand } from '@/lib/brand';
+import { brandFromImport, brandName, importBrandFromWebsite, saveBrand, useBrands, type Brand } from '@/lib/brand';
 
 type WebsiteImportProps = {
   signedIn: boolean;
+  /** The brand picked for this brief, if any. Its website is suggested first. */
+  brand: Brand | null;
   onNeedAuth: () => void;
-  /** Called with the brief answers the website filled in. */
-  onUse: (values: Partial<BriefInput>) => void;
+  /** Called with the brief answers the website filled in, and the brand they were saved as, if the owner chose to. */
+  onUse: (values: Partial<BriefInput>, savedAs: Brand | null) => void;
   onCancel: () => void;
 };
 
 const READING_STEPS = ['Opening your site', 'Reading what you sell', 'Working out who it is for', 'Listening to how you sound', 'Picking out your logo and colors'];
 
 /** "Start from my website": reads the owner's site, lets them check what Flaunt found, then fills in the brief. */
-export default function WebsiteImport({ signedIn, onNeedAuth, onUse, onCancel }: WebsiteImportProps) {
-  const { brand } = useBrand(signedIn);
+export default function WebsiteImport({ signedIn, brand, onNeedAuth, onUse, onCancel }: WebsiteImportProps) {
+  const { brands } = useBrands(signedIn);
   const [url, setUrl] = useState('');
   const [reading, setReading] = useState(false);
   const [line, setLine] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [found, setFound] = useState<{ website: string; offer: string; draft: BrandDraft } | null>(null);
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (brand?.website_url) setUrl((u) => u || brand.website_url!.replace(/^https?:\/\//, ''));
   }, [brand?.website_url]);
+
+  // Saving updates the brand with the same name, so reading a site twice doesn't make two.
+  const name = found?.draft.business_name?.trim().toLowerCase();
+  const sameName = brands.find((b) => name && b.business_name?.trim().toLowerCase() === name) ?? null;
 
   useEffect(() => {
     if (!reading) return;
@@ -49,7 +55,7 @@ export default function WebsiteImport({ signedIn, onNeedAuth, onUse, onCancel }:
       const imported = await importBrandFromWebsite(url.trim());
       const b = brandFromImport(imported);
       setFound({
-        website: imported.website_url,
+        website: imported.website_url ?? url.trim(),
         offer: imported.offer ?? '',
         draft: {
           business_name: b.business_name ?? null,
@@ -75,8 +81,12 @@ export default function WebsiteImport({ signedIn, onNeedAuth, onUse, onCancel }:
     const { draft } = found;
     setSaving(true);
     setError(null);
+    let savedAs: Brand | null = null;
     try {
-      if (remember) await saveBrand({ ...draft, website_url: found.website });
+      if (remember) {
+        if (!draft.business_name?.trim()) throw new Error('Add the business name first, so you can tell your brands apart.');
+        savedAs = await saveBrand(sameName?.id ?? null, { ...draft, website_url: found.website });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save your brand.");
       setSaving(false);
@@ -88,7 +98,7 @@ export default function WebsiteImport({ signedIn, onNeedAuth, onUse, onCancel }:
     if (draft.target_audience?.trim()) values.target_audience = draft.target_audience.trim();
     if (draft.default_tone) values.tone = draft.default_tone;
     if (found.offer.trim()) values.offer = found.offer.trim();
-    onUse(values);
+    onUse(values, savedAs);
   }
 
   const errorBox = error && (
@@ -124,7 +134,8 @@ export default function WebsiteImport({ signedIn, onNeedAuth, onUse, onCancel }:
           <label className="flex items-start gap-3 rounded-2xl bg-blush px-4 py-3 text-sm">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[rgb(var(--rose))]" />
             <span>
-              <span className="font-bold">Save as my brand.</span> Your next campaigns start filled in, and every post follows your voice. You can change it any time under My brand.
+              <span className="font-bold">{sameName ? `Update ${brandName(sameName)} in My brand.` : 'Save as a brand.'}</span> This campaign follows its voice and colors, and you can pick it again next time.{' '}
+              {sameName ? 'This replaces what you saved for it before.' : 'You can change it any time under My brand.'}
             </span>
           </label>
           {errorBox}
