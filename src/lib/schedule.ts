@@ -36,3 +36,12 @@ export function formatMinutes(total: number): string {
   const minutes = total % 60;
   return minutes === 0 ? `${hours} hr` : `${hours} hr ${minutes} min`;
 }
+
+/** Older than this and a post is probably abandoned, so it stops nagging. */
+export const STALE_AFTER_DAYS = 14;
+
+/** The days a still-unposted post counts as due: today, and the last two weeks. */
+export function dueWindow(): { oldest: string; today: string } {
+  const today = todayIso();
+  return { oldest: addDaysIso(today, -STALE_AFTER_DAYS), today };
+}

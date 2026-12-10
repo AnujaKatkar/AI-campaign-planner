@@ -45,6 +45,8 @@ export type WorkspaceSource = { kind: 'remote'; id: string; userId?: string } | 
 type CampaignWorkspaceProps = {
   source: WorkspaceSource;
   celebrateOnOpen?: boolean;
+  /** A post to open on its Post now sheet once the campaign has loaded. */
+  openPostId?: string | null;
   onBack: () => void;
   onHowItWorks: () => void;
   onStartOwn: () => void;
@@ -64,7 +66,7 @@ const TABS: { id: Tab; label: string; blurb: string }[] = [
 
 type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' };
 
-export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onHowItWorks, onStartOwn, onMoreSamples }: CampaignWorkspaceProps) {
+export default function CampaignWorkspace({ source, celebrateOnOpen, openPostId, onBack, onHowItWorks, onStartOwn, onMoreSamples }: CampaignWorkspaceProps) {
   const toast = useToast();
   const isSample = source.kind === 'sample';
   const sampleId: SampleId = source.kind === 'sample' ? source.id : 'coffee';
@@ -101,13 +103,14 @@ export default function CampaignWorkspace({ source, celebrateOnOpen, onBack, onH
         setCampaign(detail);
         setWeekIndex(currentWeekIndex(detail.start_date, detail.duration_weeks));
         setLoad({ status: 'ready' });
+        if (openPostId && detail.items.some((i) => i.id === openPostId)) setPostingId(openPostId);
         if (celebrateOnOpen) window.setTimeout(() => celebrate(true), 300);
       })
       .catch(() => active && setLoad({ status: 'error', message: GENERIC_ERROR }));
     return () => {
       active = false;
     };
-  }, [remoteId, reloadKey, celebrateOnOpen]);
+  }, [remoteId, reloadKey, celebrateOnOpen, openPostId]);
 
   useEffect(() => {
     if (userId) touchStreak(userId).catch(() => undefined);

@@ -1,7 +1,7 @@
 import { Send } from 'lucide-react';
 import ChannelChip from '@/components/ChannelChip';
 import type { CalendarItem } from '@/lib/campaigns';
-import { addDaysIso, formatDayLabel, todayIso } from '@/lib/schedule';
+import { dueWindow, formatDayLabel } from '@/lib/schedule';
 
 type TodayStripProps = {
   items: CalendarItem[];
@@ -10,13 +10,10 @@ type TodayStripProps = {
 };
 
 const SHOWN = 4;
-// Older than this and a post is probably abandoned, so it stops nagging.
-const STALE_AFTER_DAYS = 14;
 
 /** What to post today, plus anything from the last two weeks that is still waiting. Hidden when there is nothing due. */
 export default function TodayStrip({ items, onPostNow, onOpen }: TodayStripProps) {
-  const today = todayIso();
-  const oldest = addDaysIso(today, -STALE_AFTER_DAYS);
+  const { today, oldest } = dueWindow();
   const due = items
     .filter((i) => (i.status === 'draft' || i.status === 'ready') && i.scheduled_on <= today && i.scheduled_on >= oldest)
     .sort((a, b) => {

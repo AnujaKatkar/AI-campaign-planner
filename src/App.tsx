@@ -34,6 +34,8 @@ function App() {
   const [afterAuth, setAfterAuth] = useState<Screen>('library');
   const [source, setSource] = useState<WorkspaceSource | null>(null);
   const [justCreated, setJustCreated] = useState(false);
+  // A post to open straight on the Post now sheet, when arriving from the library's Due list.
+  const [openPostId, setOpenPostId] = useState<string | null>(null);
   // Set when the brief is opened from My brand, so it starts from that brand rather than the "how do you want to start?" choice.
   const [briefBrandId, setBriefBrandId] = useState<string | null>(null);
   // Which brand My brand opens on (null for the list). `visit` reopens the list when My brand is clicked again.
@@ -92,7 +94,8 @@ function App() {
     go('auth');
   }
 
-  function openCampaign(id: string, created = false) {
+  function openCampaign(id: string, created = false, postId: string | null = null) {
+    setOpenPostId(postId);
     setSource({ kind: 'remote', id, userId: session?.user.id });
     setJustCreated(created);
     go('campaign');
@@ -165,12 +168,13 @@ function App() {
               }}
             />
           )}
-          {screen === 'library' && <CampaignLibrary onStart={() => go('brief')} onSample={() => go('samples')} onOpen={(id) => openCampaign(id)} />}
+          {screen === 'library' && <CampaignLibrary onStart={() => go('brief')} onSample={() => go('samples')} onOpen={(id, postId) => openCampaign(id, false, postId ?? null)} />}
           {screen === 'campaign' && source && (
             <CampaignWorkspace
               key={source.kind === 'remote' ? source.id : `sample-${source.id}`}
               source={source}
               celebrateOnOpen={justCreated}
+              openPostId={openPostId}
               onBack={() => go(source.kind === 'sample' ? 'landing' : 'library')}
               onHowItWorks={() => go('how')}
               onStartOwn={() => go('brief')}
