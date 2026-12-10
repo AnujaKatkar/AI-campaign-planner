@@ -7,6 +7,8 @@ import CampaignWorkspace, { type WorkspaceSource } from '@/pages/CampaignWorkspa
 import HowItWorks from '@/pages/HowItWorks';
 import SamplePicker from '@/pages/SamplePicker';
 import BrandKit from '@/pages/BrandKit';
+import AdminUsage from '@/pages/AdminUsage';
+import { checkIsAdmin } from '@/lib/adminUsage';
 import { clearBrandCache } from '@/lib/brand';
 import SiteHeader from '@/components/SiteHeader';
 import SiteFooter from '@/components/SiteFooter';
@@ -15,13 +17,19 @@ import { useSession } from '@/hooks/useSession';
 import type { SampleId } from '@/lib/sample';
 import { openedFromPasswordReset, signOut } from '@/lib/supabase';
 
-type Screen = 'landing' | 'auth' | 'brief' | 'library' | 'campaign' | 'how' | 'samples' | 'brand';
+type Screen = 'landing' | 'auth' | 'brief' | 'library' | 'campaign' | 'how' | 'samples' | 'brand' | 'admin';
+
+// The usage dashboard has its own address so admins can bookmark it: #/admin/usage
+const ADMIN_HASH = '#/admin/usage';
+const openedAdmin = () => typeof window !== 'undefined' && window.location.hash.startsWith(ADMIN_HASH);
+// Sample-data preview of the dashboard, for local development only: #/admin/usage?demo
+const openedAdminDemo = () => import.meta.env.DEV && typeof window !== 'undefined' && window.location.hash === `${ADMIN_HASH}?demo`;
 
 function App() {
   const { session, loading, idleSignedOut } = useSession();
   // A reset-password email link lands here signed in, so go straight to choosing a new password.
   const [resettingPassword, setResettingPassword] = useState(openedFromPasswordReset);
-  const [screen, setScreen] = useState<Screen>(openedFromPasswordReset ? 'auth' : 'landing');
+  const [screen, setScreen] = useState<Screen>(openedFromPasswordReset ? 'auth' : openedAdmin() ? 'admin' : 'landing');
   const [previous, setPrevious] = useState<Screen>('landing');
   const [afterAuth, setAfterAuth] = useState<Screen>('library');
   const [source, setSource] = useState<WorkspaceSource | null>(null);
@@ -41,7 +49,29 @@ function App() {
     if (!loading && !session && needsAccount) setScreen('landing');
   }, [loading, session, needsAccount]);
 
+  // Keep the address in step with the dashboard, and open it when someone pastes the link.
+  useEffect(() => {
+    if (screen === 'admin' && !openedAdmin()) history.replaceState(null, '', ADMIN_HASH);
+    if (screen !== 'admin' && openedAdmin()) history.replaceState(null, '', window.location.pathname + window.location.search);
+  }, [screen]);
+  useEffect(() => {
+    const onHash = () => openedAdmin() && setScreen('admin');
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  // Admins see a Usage link in the header. The data itself is guarded in the database, not here.
+  const [isAdmin, setIsAdmin] = useState(false);
   const userId = session?.user.id;
+  useEffect(() => {
+    let active = true;
+    if (userId) checkIsAdmin().then((ok) => active && setIsAdmin(ok));
+    else setIsAdmin(false);
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
   useEffect(() => {
     if (!userId) clearBrandCache();
   }, [userId]);
@@ -95,6 +125,7 @@ function App() {
           onHome={() => go('landing')}
           onLibrary={() => requireSignIn('library')}
           onBrand={() => requireSignIn('brand')}
+          onUsage={isAdmin ? () => go('admin') : undefined}
           onSignIn={() => requireSignIn('library')}
           onSignOut={handleSignOut}
         />
@@ -153,6 +184,17 @@ function App() {
               onStart={(id) => {
                 go('brief');
                 setBriefBrandId(id);
+              }}
+            />
+          )}
+          {screen === 'admin' && (
+            <AdminUsage
+              signedIn={!!session}
+              demo={openedAdminDemo()}
+              onBack={() => go(session ? 'library' : 'landing')}
+              onSignIn={() => {
+                setAfterAuth('admin');
+                go('auth');
               }}
             />
           )}

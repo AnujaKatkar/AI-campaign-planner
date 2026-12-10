@@ -17,6 +17,10 @@
     --honey: 242 179 61;
     --teal: 19 121 122;
     --sage: 62 142 94;
+    /* Chart series, checked for color-blind separation and contrast on this theme's cards */
+    --chart-1: 10 126 164;
+    --chart-2: 201 123 0;
+    --chart-err: 168 42 63;
   }
 
   :root[data-theme='dark'] {
@@ -33,6 +37,9 @@
     --honey: 255 200 87;
     --teal: 79 195 184;
     --sage: 124 196 143;
+    --chart-1: 31 150 181;
+    --chart-2: 184 122 20;
+    --chart-err: 255 107 127;
   }
 
   body {
