@@ -21,6 +21,7 @@ import { flauntCheck } from '@/lib/check';
 import { RESULT_HINTS, goalLabelFor } from '@/lib/goals';
 import { photosOf } from '@/lib/media';
 import { postTypesUsed } from '@/lib/postTypes';
+import { useUnsavedWarning } from '@/hooks/useUnsavedWarning';
 
 type ItemEditorProps = {
   campaign: CampaignDetail;
@@ -35,6 +36,7 @@ type ItemEditorProps = {
 
 type TextField = 'title' | 'hook' | 'body' | 'cta' | 'visual' | 'format';
 type NumberField = 'reach' | 'clicks' | 'conversions';
+const TEXT_FIELDS: TextField[] = ['title', 'hook', 'body', 'cta', 'visual', 'format'];
 
 const REWRITES: { style: RewriteStyle; label: string; icon: typeof Sparkles }[] = [
   { style: 'fresh', label: 'Fresh take', icon: Sparkles },
@@ -56,6 +58,8 @@ export default function ItemEditor({ campaign, item, store, onChange, onDelete, 
 
   const issues = flauntCheck(draft, avoid);
   const channels = channelsOf(draft);
+  // Text is saved when a box loses focus, so words typed but not yet saved would be lost if the tab closed now.
+  useUnsavedWarning(TEXT_FIELDS.some((f) => (draft[f] ?? '').trim() !== (item[f] ?? '').trim()) || !!rewriting);
 
   /** Turns a channel on or off. The first one picked stays the main channel; there is always at least one. */
   function toggleChannel(channel: string) {

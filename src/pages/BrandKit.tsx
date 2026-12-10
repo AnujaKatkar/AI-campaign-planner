@@ -18,6 +18,7 @@ import {
   type Brand,
   type BrandData,
 } from '@/lib/brand';
+import { useUnsavedWarning } from '@/hooks/useUnsavedWarning';
 
 type BrandKitProps = {
   /** Opens straight on this brand, e.g. from "Edit brand" in the brief. */
@@ -170,6 +171,7 @@ type BrandEditorProps = {
 function BrandEditor({ brand, onBack, onStart, onSaved }: BrandEditorProps) {
   const [draft, setDraft] = useState(() => draftOf(brand ?? EMPTY_BRAND));
   const [dirty, setDirty] = useState(false);
+  useUnsavedWarning(dirty);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
