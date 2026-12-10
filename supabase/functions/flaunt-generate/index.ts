@@ -626,8 +626,15 @@ async function runTask(meter: Meter, t: Task, brand: BrandKit | null = null) {
 }
 
 // ---------- AI pictures for a post ---------------------------------------
-// Portrait for the vertical feeds, square for everywhere else.
-const IMAGE_SIZES: Record<string, string> = { instagram: "1024x1536", tiktok: "1024x1536" };
+// Drawn close to each channel's shape so the center crop to its final size loses little: portrait feeds get 2:3, wide banners get 3:2.
+const IMAGE_SIZES: Record<string, string> = {
+  instagram: "1024x1536",
+  tiktok: "1024x1536",
+  facebook: "1024x1536",
+  email: "1536x1024",
+  google: "1536x1024",
+  blog: "1536x1024",
+};
 
 function imagePrompt(t: ImageTask, brand: BrandKit | null = null): string {
   const clip = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
