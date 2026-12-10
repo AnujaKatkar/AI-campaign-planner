@@ -157,7 +157,8 @@ function App() {
                 go('auth');
               }}
               onCreated={(id) => openCampaign(id, true)}
-              onExit={() => go(session ? 'library' : 'landing')}
+              // Cancel goes back to where the brief was opened: My brand when it came from a brand's Start button.
+              onExit={() => go(briefBrandId ? 'brand' : session ? 'library' : 'landing')}
               onEditBrand={(id) => {
                 go('brand');
                 setBrandPage((b) => ({ ...b, editId: id }));
