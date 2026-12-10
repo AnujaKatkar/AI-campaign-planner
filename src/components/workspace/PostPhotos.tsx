@@ -1,7 +1,8 @@
 import { useRef, useState, type DragEvent } from 'react';
-import { ChevronLeft, ChevronRight, ImagePlus, Loader2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Type, X } from 'lucide-react';
 import { useToast } from '@/components/Toast';
 import AiPhotoPanel from '@/components/workspace/AiPhotoPanel';
+import TextOverlayPanel from '@/components/workspace/TextOverlayPanel';
 import { usePhotoUrls } from '@/hooks/usePhotoUrls';
 import type { CampaignStore, PostPhoto } from '@/lib/campaigns';
 import { MAX_PHOTOS, preparePhoto } from '@/lib/media';
@@ -13,14 +14,18 @@ type PostPhotosProps = {
   onChange: (photos: PostPhoto[]) => Promise<boolean>;
   /** Draws AI pictures for this post; resolves with their storage paths. */
   makeAi: (instruction: string) => Promise<string[]>;
+  /** Words to start the "Add text" box with, usually the post's hook. */
+  overlayText?: string;
 };
 
 /** Add, reorder and remove the photos on one post. The first photo is the cover. */
-export default function PostPhotos({ photos, store, onChange, makeAi }: PostPhotosProps) {
+export default function PostPhotos({ photos, store, onChange, makeAi, overlayText = '' }: PostPhotosProps) {
   const toast = useToast();
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
+  // The photo whose "Add text" box is open.
+  const [textFor, setTextFor] = useState<string | null>(null);
   const { urls, failed } = usePhotoUrls(photos.map((p) => p.path));
   // Uploads finish after the list may have changed, so always build on the latest list.
   const latest = useRef(photos);
@@ -56,6 +61,19 @@ export default function PostPhotos({ photos, store, onChange, makeAi }: PostPhot
   async function remove(path: string) {
     const saved = await onChange(latest.current.filter((p) => p.path !== path));
     if (saved) store.deletePhotos([path]).catch(() => undefined);
+  }
+
+  /** Saves a copy of a photo with text on it, right after the original. */
+  async function addTextCopy(after: string, photo: Blob) {
+    const path = await store.uploadPhoto(photo);
+    const current = latest.current;
+    const at = current.findIndex((p) => p.path === after);
+    const next = [...current.slice(0, at + 1), { path }, ...current.slice(at + 1)];
+    const saved = await onChange(next);
+    if (!saved) {
+      store.deletePhotos([path]).catch(() => undefined);
+      throw new Error("Couldn't save that photo. Try again.");
+    }
   }
 
   function move(index: number, by: -1 | 1) {
@@ -114,6 +132,16 @@ export default function PostPhotos({ photos, store, onChange, makeAi }: PostPhot
                   <div className="flex h-full items-center justify-center text-xs text-muted">{failed ? "Couldn't load" : <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading" />}</div>
                 )}
                 {i === 0 && <span className="pill absolute left-1 top-1 bg-ink text-cream">Cover</span>}
+                {urls[p.path] && room > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTextFor(p.path)}
+                    aria-label={`Add text to photo ${i + 1}`}
+                    className="absolute right-1 top-9 flex h-7 w-7 items-center justify-center rounded-full bg-ink/80 text-cream hover:bg-ink"
+                  >
+                    <Type className="h-4 w-4" aria-hidden />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => remove(p.path)}
@@ -176,6 +204,16 @@ export default function PostPhotos({ photos, store, onChange, makeAi }: PostPhot
           }}
         />
       </div>
+      {textFor && urls[textFor] && (
+        <TextOverlayPanel
+          key={textFor}
+          photoUrl={urls[textFor]}
+          startText={overlayText}
+          maxSide={store.kind === 'sample' ? 1080 : 2048}
+          onSave={(blob) => addTextCopy(textFor, blob)}
+          onClose={() => setTextFor(null)}
+        />
+      )}
       <AiPhotoPanel
         room={room}
         make={makeAi}

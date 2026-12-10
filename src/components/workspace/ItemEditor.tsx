@@ -243,6 +243,7 @@ export default function ItemEditor({ campaign, item, store, onChange, onDelete, 
           photos={photosOf(item)}
           store={store}
           onChange={(media) => onChange({ media })}
+          overlayText={draft.hook ?? ''}
           makeAi={async (instruction) => {
             if (store.kind === 'sample') throw new Error('AI pictures are for your own campaigns. Sign in and make one to try them.');
             return generatePostImages(campaign, { ...item, ...draft }, instruction);
