@@ -19,6 +19,7 @@ import {
   type BrandData,
 } from '@/lib/brand';
 import { useUnsavedWarning } from '@/hooks/useUnsavedWarning';
+import type { BriefInput } from '@/lib/campaigns';
 
 type BrandKitProps = {
   /** Opens straight on this brand, e.g. from "Edit brand" in the brief. */
@@ -26,10 +27,12 @@ type BrandKitProps = {
   onBack: () => void;
   /** Start a campaign for this brand. */
   onStart: (brandId: string) => void;
+  /** Start a campaign from details filled in here, without saving the brand. */
+  onStartUnsaved: (values: Partial<BriefInput>) => void;
 };
 
 /** My brand: the businesses Flaunt knows about. Each campaign follows the one it was made for. */
-export default function BrandKit({ editId = null, onBack, onStart }: BrandKitProps) {
+export default function BrandKit({ editId = null, onBack, onStart, onStartUnsaved }: BrandKitProps) {
   const { brands, loading, error } = useBrands();
   // The brand being edited: an id, 'new', or null for the list.
   const [editing, setEditing] = useState<string | null>(editId);
@@ -37,7 +40,7 @@ export default function BrandKit({ editId = null, onBack, onStart }: BrandKitPro
   const open = brands.find((b) => b.id === editing) ?? null;
 
   if (!loading && (editing === 'new' || open)) {
-    return <BrandEditor brand={open} onBack={editId && editing === editId ? onBack : () => setEditing(null)} onStart={onStart} onSaved={(b) => setEditing(b.id)} />;
+    return <BrandEditor brand={open} onBack={editId && editing === editId ? onBack : () => setEditing(null)} onStart={onStart} onStartUnsaved={onStartUnsaved} onSaved={(b) => setEditing(b.id)} />;
   }
 
   async function remove(brand: Brand) {
@@ -164,11 +167,12 @@ type BrandEditorProps = {
   brand: Brand | null;
   onBack: () => void;
   onStart: (brandId: string) => void;
+  onStartUnsaved: (values: Partial<BriefInput>) => void;
   onSaved: (brand: Brand) => void;
 };
 
 /** One brand: what Flaunt knows about the business, used to fill in briefs and to keep its campaigns on-brand. */
-function BrandEditor({ brand, onBack, onStart, onSaved }: BrandEditorProps) {
+function BrandEditor({ brand, onBack, onStart, onStartUnsaved, onSaved }: BrandEditorProps) {
   const [draft, setDraft] = useState(() => draftOf(brand ?? EMPTY_BRAND));
   const [dirty, setDirty] = useState(false);
   useUnsavedWarning(dirty);
@@ -221,6 +225,16 @@ function BrandEditor({ brand, onBack, onStart, onSaved }: BrandEditorProps) {
     } finally {
       setReading(false);
     }
+  }
+
+  /** Starts a brief from what's filled in here, without saving the brand. The campaign won't follow a brand's voice or colors. */
+  function startUnsaved() {
+    const values: Partial<BriefInput> = {};
+    if (draft.business_name?.trim()) values.business_name = draft.business_name.trim();
+    if (draft.business_brief?.trim()) values.business_brief = draft.business_brief.trim();
+    if (draft.target_audience?.trim()) values.target_audience = draft.target_audience.trim();
+    if (draft.default_tone) values.tone = draft.default_tone;
+    onStartUnsaved(values);
   }
 
   async function save() {
@@ -336,6 +350,11 @@ function BrandEditor({ brand, onBack, onStart, onSaved }: BrandEditorProps) {
         {!dirty && brand && (
           <button type="button" onClick={() => onStart(brand.id)} className="btn-ghost">
             Start a campaign with it
+          </button>
+        )}
+        {dirty && !!draft.business_name?.trim() && (
+          <button type="button" onClick={startUnsaved} disabled={saving} className="btn-ghost">
+            Start without saving
           </button>
         )}
         <button type="button" onClick={() => void save()} disabled={!dirty || saving} className="btn-press">

@@ -10,6 +10,7 @@ import BrandKit from '@/pages/BrandKit';
 import AdminUsage from '@/pages/AdminUsage';
 import { checkIsAdmin } from '@/lib/adminUsage';
 import { clearBrandCache } from '@/lib/brand';
+import type { BriefInput } from '@/lib/campaigns';
 import SiteHeader from '@/components/SiteHeader';
 import SiteFooter from '@/components/SiteFooter';
 import { ToastProvider, useToast } from '@/components/Toast';
@@ -38,6 +39,8 @@ function App() {
   const [openPostId, setOpenPostId] = useState<string | null>(null);
   // Set when the brief is opened from My brand, so it starts from that brand rather than the "how do you want to start?" choice.
   const [briefBrandId, setBriefBrandId] = useState<string | null>(null);
+  // Set when the brief is opened from a brand that hasn't been saved: the answers it already has.
+  const [briefSeed, setBriefSeed] = useState<Partial<BriefInput> | null>(null);
   // Which brand My brand opens on (null for the list). `visit` reopens the list when My brand is clicked again.
   const [brandPage, setBrandPage] = useState<{ editId: string | null; visit: number }>({ editId: null, visit: 0 });
 
@@ -79,7 +82,10 @@ function App() {
   }, [userId]);
 
   function go(next: Screen) {
-    if (next === 'brief') setBriefBrandId(null);
+    if (next === 'brief') {
+      setBriefBrandId(null);
+      setBriefSeed(null);
+    }
     if (next === 'brand') setBrandPage((b) => ({ editId: null, visit: b.visit + 1 }));
     setPrevious(screen);
     setScreen(next);
@@ -152,8 +158,9 @@ function App() {
           )}
           {screen === 'brief' && (
             <BriefWizard
-              key={briefBrandId ?? 'brief'}
+              key={briefBrandId ?? (briefSeed ? 'seeded' : 'brief')}
               startBrandId={briefBrandId}
+              startValues={briefSeed}
               signedIn={!!session}
               onNeedAuth={() => {
                 setAfterAuth('brief');
@@ -161,7 +168,7 @@ function App() {
               }}
               onCreated={(id) => openCampaign(id, true)}
               // Cancel goes back to where the brief was opened: My brand when it came from a brand's Start button.
-              onExit={() => go(briefBrandId ? 'brand' : session ? 'library' : 'landing')}
+              onExit={() => go(briefBrandId || briefSeed ? 'brand' : session ? 'library' : 'landing')}
               onEditBrand={(id) => {
                 go('brand');
                 setBrandPage((b) => ({ ...b, editId: id }));
@@ -189,6 +196,10 @@ function App() {
               onStart={(id) => {
                 go('brief');
                 setBriefBrandId(id);
+              }}
+              onStartUnsaved={(values) => {
+                go('brief');
+                setBriefSeed(values);
               }}
             />
           )}

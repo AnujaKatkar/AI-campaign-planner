@@ -16,6 +16,8 @@ type BriefWizardProps = {
   onEditBrand: (brandId: string) => void;
   /** Opened from My brand: start a fresh brief for this brand instead of resuming a draft or asking how to start. */
   startBrandId?: string | null;
+  /** Opened from an unsaved brand: answers it already knows. The campaign follows no saved brand. */
+  startValues?: Partial<BriefInput> | null;
 };
 
 const GENERATING_STEPS = [
@@ -98,9 +100,18 @@ function toBrief(values: Partial<BriefInput>): BriefInput {
 
 const STRENGTH_STYLES = ['bg-rose', 'bg-honey', 'bg-sage'];
 
-export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, onEditBrand, startBrandId = null }: BriefWizardProps) {
+function seedDraft(known: Partial<BriefInput>): Draft {
+  const values = { ...INITIAL_VALUES, ...known };
+  return { values, index: Math.max(0, STEP_IDS.findIndex((s) => !isStepComplete(s, values))), mode: 'form', chat: [], brandId: null };
+}
+
+export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, onEditBrand, startBrandId = null, startValues = null }: BriefWizardProps) {
   const [{ values, index, mode, chat, brandId }, setDraft] = useState<Draft>(() =>
-    startBrandId ? { values: INITIAL_VALUES, index: 0, mode: 'form', chat: [], brandId: null } : loadDraft(),
+    startBrandId
+      ? { values: INITIAL_VALUES, index: 0, mode: 'form', chat: [], brandId: null }
+      : startValues
+        ? seedDraft(startValues)
+        : loadDraft(),
   );
   const { brands } = useBrands(signedIn);
   // The brand this campaign will follow, or null for none.
