@@ -159,18 +159,22 @@ export type CampaignStore = {
 export type NewAsset = Omit<Extract<Asset, { kind: 'ad_script' }>, 'id'>;
 
 export const GENERIC_ERROR = 'Something went wrong on our side. Check your connection and try again.';
+export const TIMEOUT_ERROR = 'That took longer than our server allows, so nothing was saved. Your answers are safe. Press Flaunt it to try again.';
 export const SAVE_ERROR = "Couldn't save that change. Check your connection and try again.";
 export const NOT_CONNECTED = 'Flaunt is not connected to its backend yet, so saving and AI are off. The sample campaign still works.';
 
 async function readFunctionError(error: unknown): Promise<string> {
   const response = (error as { context?: unknown } | null)?.context;
   if (response instanceof Response) {
+    // 546 is the server cutting a function off for running too long; 504 is a gateway timeout.
+    const timedOut = response.status === 546 || response.status === 504;
     try {
       const body = await response.json();
       if (typeof body?.error === 'string') return body.error;
     } catch {
-      return GENERIC_ERROR;
+      return timedOut ? TIMEOUT_ERROR : GENERIC_ERROR;
     }
+    return timedOut ? TIMEOUT_ERROR : GENERIC_ERROR;
   }
   return GENERIC_ERROR;
 }

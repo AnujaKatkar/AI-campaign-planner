@@ -120,6 +120,8 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
   const [websiteReturn, setWebsiteReturn] = useState<Mode>('choose');
   const [generating, setGenerating] = useState(false);
   const [lineIndex, setLineIndex] = useState(0);
+  // Seconds spent generating, so the wait can say honestly when it is running long.
+  const [waited, setWaited] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const setValues = (patch: Partial<BriefInput>) => setDraft((d) => ({ ...d, values: { ...d.values, ...patch } }));
@@ -202,7 +204,11 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
   useEffect(() => {
     if (!generating) return;
     const timer = window.setInterval(() => setLineIndex((i) => Math.min(i + 1, GENERATING_STEPS.length - 1)), 2200);
-    return () => window.clearInterval(timer);
+    const clock = window.setInterval(() => setWaited((w) => w + 1), 1000);
+    return () => {
+      window.clearInterval(timer);
+      window.clearInterval(clock);
+    };
   }, [generating]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -222,6 +228,7 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
     }
     setError(null);
     setLineIndex(0);
+    setWaited(0);
     setGenerating(true);
     try {
       const campaignId = await generateCampaign(toBrief(values), brandId);
@@ -276,7 +283,13 @@ export default function BriefWizard({ signedIn, onNeedAuth, onCreated, onExit, o
             </li>
           ))}
         </ol>
-        <p className="mt-8 text-sm text-muted">Usually 10 to 30 seconds. Good time to stretch.</p>
+        <p className="mt-8 text-sm text-muted">
+          {waited < 30
+            ? 'Usually 10 to 30 seconds. Good time to stretch.'
+            : waited < 75
+              ? 'Taking longer than usual, but still working. Please keep this tab open.'
+              : 'The AI is slow right now. If this passes about two minutes, we will stop and keep your answers so you can try again.'}
+        </p>
       </div>
     );
   }
